@@ -11,13 +11,6 @@ import java.security.MessageDigest
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 
-/**
- * Layer 4: PACKAGE INTEGRITY CHECKS.
- *
- * Verifies the app's signing certificate matches YOUR_APP's release cert,
- * checks install source (Play Store vs sideloaded/unknown), and detects
- * modified APK/dex or re-packaged apps.
- */
 data class IntegrityCheckResult(
     val signatureValid: Boolean = false,
     val installSourceSafe: Boolean = false,
@@ -47,7 +40,7 @@ object PackageIntegrityChecker {
             )
             val signatures = packageInfo.signingCertificateChain
             if (signatures.isEmpty()) {
-                // Fallback for older APIs.
+
                 val sigs = packageInfo.signatures
                 if (sigs.isNotEmpty()) {
                     validateSignature(sigs[0].toByteArray(), result)
@@ -93,11 +86,11 @@ object PackageIntegrityChecker {
     private fun checkInstallSource(context: Context, result: IntegrityCheckResult) {
         val installer = context.packageManager.getInstallerPackageName(context.packageName)
         val safeInstallers = listOf(
-            "com.android.vending",        // Google Play Store
-            "com.google.android.wearable" // Play Store on Wear
+            "com.android.vending",
+            "com.google.android.wearable"
         )
         if (installer == null || installer.isEmpty()) {
-            // No installer = sideloaded / unknown source -> suspicious for banking app.
+
             result.installSourceSafe = false
             result.reasons.add("INSTALL_SOURCE_UNKNOWN_OR_SIDELOADED")
             result.details["installer"] = "null"
@@ -112,7 +105,7 @@ object PackageIntegrityChecker {
     }
 
     private fun checkApkIntegrity(context: Context, result: IntegrityCheckResult) {
-        // Check the APK source path exists and isn't from a weird location.
+
         val sourceDir = context.packageManager.getApplicationInfo(
             context.packageName, 0
         ).sourceDir
@@ -124,8 +117,6 @@ object PackageIntegrityChecker {
             return
         }
 
-        // Heuristic: if app is installed to /data/app but package name differs from
-        // the containing folder name, it may be a cloned / repackaged app.
         val appDir = apkFile.parentFile?.name ?: ""
         val pkgName = context.packageName
         if (!appDir.contains(pkgName) && !appDir.contains("your_app", ignoreCase = true)) {
@@ -133,14 +124,13 @@ object PackageIntegrityChecker {
             result.details["apk_dir"] = appDir
         }
 
-        // Check for secondary dex files outside normal location (possible injected code).
         val codeCache = context.codeCacheDir
         if (codeCache.exists()) {
             val files = codeCache.listFiles() ?: emptyArray()
             for (f in files) {
                 if (f.name.contains("secondary", ignoreCase = true) ||
                     f.name.contains("multi", ignoreCase = true)) {
-                    // Not inherently bad, but note it for review.
+
                     result.details["secondary_dex"] = f.name
                 }
             }
@@ -148,7 +138,7 @@ object PackageIntegrityChecker {
     }
 
     private fun checkForUnknownSourcesEnabled(context: Context, result: IntegrityCheckResult) {
-        // If "Install unknown apps" is enabled for this package, user may sideload mods.
+
         try {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
                 val canInstall = context.packageManager.canRequestPackageInstalls()
@@ -158,11 +148,10 @@ object PackageIntegrityChecker {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
-    /** Returns the SHA-256 of the APK file (useful for server-side blocklisting). */
     fun apkSha256(context: Context): String? {
         return try {
             val sourceDir = context.packageManager.getApplicationInfo(

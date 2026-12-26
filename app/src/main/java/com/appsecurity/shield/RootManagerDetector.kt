@@ -6,20 +6,6 @@ import java.io.File
 import java.io.BufferedReader
 import java.io.InputStreamReader
 
-/**
- * Layer 2.6: ROOT MANAGER FORK DETECTION (Universal).
- *
- * Detects every known root manager and fork:
- *   Magisk (Stable/Canary/Alpha/Delta/Kitsune/Tanuki),
- *   KernelSU (Next/SukiSU Ultra/RKSU),
- *   APatch,
- *   DirtyFrag / GhostLock (bootloader-unlock root),
- *   SUSFS / susfs4ksu kernel-level hiding patches,
- *   Plus legacy: SuperSU, Magisk Manager, etc.
- *
- * Detection vectors: installed packages, processes, filesystem paths,
- * kernel module names, and manager-specific config files.
- */
 data class RootManagerCheckResult(
     val isRootManagerDetected: Boolean = false,
     val managerName: String = "",
@@ -42,9 +28,6 @@ object RootManagerDetector {
         return result
     }
 
-    // -----------------------------------------------------------------------
-    // 1. Installed packages (root manager APKs)
-    // -----------------------------------------------------------------------
     private fun checkInstalledPackages(context: Context, result: RootManagerCheckResult) {
         val pm: PackageManager = context.packageManager
         try {
@@ -61,13 +44,10 @@ object RootManagerDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 2. Process list via /proc
-    // -----------------------------------------------------------------------
     private fun checkProcessList(result: RootManagerCheckResult) {
         try {
             val procDir = File("/proc")
@@ -89,16 +69,13 @@ object RootManagerDetector {
                 }
             }
         } catch (_: Exception) {
-            // /proc may be restricted.
+
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 3. Generic root manager filesystem paths
-    // -----------------------------------------------------------------------
     private fun checkRootManagerPaths(result: RootManagerCheckResult) {
         for (p in SecurityConfig.ROOT_MANAGER_PATHS) {
-            // Handle glob-style paths.
+
             val matches = globMatch(p)
             for (m in matches) {
                 result.isRootManagerDetected = true
@@ -110,9 +87,6 @@ object RootManagerDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 4. SUSFS / susfs4ksu kernel-level hiding patch files
-    // -----------------------------------------------------------------------
     private fun checkSusfsFiles(result: RootManagerCheckResult) {
         for (p in SecurityConfig.SUSFS_PATHS) {
             if (File(p).exists()) {
@@ -126,9 +100,6 @@ object RootManagerDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 5. KernelSU specific paths & modules
-    // -----------------------------------------------------------------------
     private fun checkKernelSUPaths(result: RootManagerCheckResult) {
         val ksuPaths = listOf(
             "/data/adb/ksu",
@@ -155,9 +126,6 @@ object RootManagerDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 6. APatch specific paths & modules
-    // -----------------------------------------------------------------------
     private fun checkAPatchPaths(result: RootManagerCheckResult) {
         val apatchPaths = listOf(
             "/data/adb/apatch",
@@ -181,11 +149,6 @@ object RootManagerDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Helpers
-    // -----------------------------------------------------------------------
-
-    /** Simple glob match: supports a single trailing * on the last path segment. */
     private fun globMatch(pattern: String): List<String> {
         val results = mutableListOf<String>()
         if (!pattern.contains("*")) {

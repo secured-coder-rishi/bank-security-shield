@@ -10,13 +10,6 @@ import java.io.File
 import java.io.BufferedReader
 import java.io.InputStreamReader
 
-/**
- * Layer 3: SYSTEM INTEGRITY CHECKS.
- *
- * Detects debuggable builds, ADB enabled, emulators, suspicious system
- * properties (setprop / resetprop abuse), unlocked bootloader hints, and
- * telephony/SIM hooking attempts.
- */
 data class SystemIntegrityResult(
     val isDebuggable: Boolean = false,
     val isAdbEnabled: Boolean = false,
@@ -71,7 +64,7 @@ object SystemIntegrityChecker {
                 result.details["adb"] = "enabled"
             }
         } catch (_: Exception) {
-            // Settings may be restricted on some device admin profiles.
+
         }
     }
 
@@ -103,7 +96,6 @@ object SystemIntegrityChecker {
             }
         }
 
-        // ro.kernel.qemu = 1 is a definitive emulator flag.
         try {
             val qemu = getSystemProp("ro.kernel.qemu")
             if (qemu == "1") {
@@ -112,7 +104,7 @@ object SystemIntegrityChecker {
                 result.details["ro_kernel_qemu"] = "1"
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
@@ -121,7 +113,7 @@ object SystemIntegrityChecker {
             try {
                 val actual = getSystemProp(key)
                 if (actual.isNotEmpty()) {
-                    // Flag if it matches a known-bad value OR if it's a debug/security property set at all.
+
                     if (actual == expectedBadValue ||
                         key.contains("debug", ignoreCase = true) ||
                         key.contains("secure", ignoreCase = true) ||
@@ -132,13 +124,13 @@ object SystemIntegrityChecker {
                     }
                 }
             } catch (_: Exception) {
-                // Property may not exist.
+
             }
         }
     }
 
     private fun checkBootloaderHints(result: SystemIntegrityResult) {
-        // unlocked bootloader often leaves traces in properties or build tags.
+
         try {
             val bootloader = getSystemProp("ro.bootloader")
             val secure = getSystemProp("ro.secure")
@@ -151,38 +143,35 @@ object SystemIntegrityChecker {
                 result.details["bootloader"] = bootloader
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
     private fun checkTelephonyHooks(context: Context, result: SystemIntegrityResult) {
-        // Detect if TelephonyManager or SIM state has been hooked/spoofed.
+
         try {
             val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
             val simState = tm.simState
-            val deviceId = tm.deviceId  // IMEI (requires READ_PHONE_STATE; may return null)
-            val simSerial = tm.simSerialNumber // may require permission
+            val deviceId = tm.deviceId
+            val simSerial = tm.simSerialNumber
 
-            // If SIM state is unknown/absent on a device that should have one, could be a SIM setter hook.
             if (simState == TelephonyManager.SIM_STATE_UNKNOWN ||
                 simState == TelephonyManager.SIM_STATE_ABSENT) {
                 result.reasons.add("SIM_STATE_ANOMALY")
                 result.details["sim_state"] = simState.toString()
             }
 
-            // Null deviceId on a physical phone may indicate a hook stripping identifiers.
             if (deviceId.isNullOrEmpty()) {
                 result.reasons.add("TELEPHONY_IDENTIFIER_MISSING")
                 result.details["device_id"] = "null"
             }
         } catch (_: Exception) {
-            // Telephony not available or permission denied.
+
         }
     }
 
     private fun checkSetpropAbuse(result: SystemIntegrityResult) {
-        // Attackers use setprop / resetprop to hide root from detection routines.
-        // We check for the presence of resetprop binaries and common hide props.
+
         val resetpropPaths = listOf(
             "/data/adb/aplist",
             "/data/adb/deny.list",
@@ -197,7 +186,6 @@ object SystemIntegrityChecker {
             }
         }
 
-        // Check for props commonly overridden by root-hiders.
         val hiddenProps = listOf(
             "ro.build.tags", "ro.debuggable", "ro.secure",
             "init.svc.adbd", "service.adb.root", "ro.rooted",
@@ -211,12 +199,11 @@ object SystemIntegrityChecker {
                     result.details["hidden_prop_$prop"] = v
                 }
             } catch (_: Exception) {
-                // ignore
+
             }
         }
     }
 
-    /** Read a system property via getprop (falls back to empty string on failure). */
     private fun getSystemProp(name: String): String {
         return try {
             val process = Runtime.getRuntime().exec(arrayOf("getprop", name))

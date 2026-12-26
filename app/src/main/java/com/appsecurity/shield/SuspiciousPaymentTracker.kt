@@ -11,19 +11,8 @@ import java.security.MessageDigest
 import java.util.*
 import java.util.concurrent.*
 
-/**
- * Layer 5: SUSPICIOUS PAYMENT TRACKING (Fully Strict + AI Integration).
- *
- * Traces every payment/action attempt, computes a risk score using ALL security
- * layers (root, Zygisk, custom kernel, root manager forks, hooks, emulator,
- * signature, install source, ADB, suspicious props, anti-analysis), integrates
- * with an encrypted AI API for remote verdict, maintains an encrypted IMEI
- * blocklist, and records detection events to info.txt.
- *
- * The end user always sees a generic message so attackers are never tipped off.
- */
 data class PaymentRiskAssessment(
-    val riskScore: Int = 0,                    // 0-100
+    val riskScore: Int = 0,
     val isSuspicious: Boolean = false,
     val reasons: MutableList<String> = mutableListOf(),
     val deviceFingerprint: String = "",
@@ -78,10 +67,6 @@ object SuspiciousPaymentTracker {
 
     private val executor = Executors.newSingleThreadExecutor()
 
-    /**
-     * Call this BEFORE submitting a payment. Returns an assessment.
-     * If riskScore >= SecurityConfig.SUSPICIOUS_THRESHOLD, silently report to admin.
-     */
     fun trackPayment(
         context: Context,
         paymentAmount: Double,
@@ -89,18 +74,14 @@ object SuspiciousPaymentTracker {
         appVersion: String = Build.VERSION_NAME ?: "unknown"
     ): PaymentRiskAssessment {
 
-        // Initialize IMEI blocklist manager
         ImeiBlocklistManager.init(context)
 
-        // Get device IMEI (permission-gated, may return null)
         val imei = getDeviceImei(context)
 
-        // Check if IMEI is already blocked
         val isBlocked = if (SecurityConfig.IMEI_BLOCKLIST_ENABLED && imei != null) {
             ImeiBlocklistManager.isImeiBlocked(context, imei)
         } else false
 
-        // If IMEI is blocked, immediately reject with high risk
         if (isBlocked) {
             val blockedReason = ImeiBlocklistManager.getBlockedReason(context, imei ?: "") ?: "PREVIOUSLY_BLOCKED"
             return PaymentRiskAssessment(
@@ -114,7 +95,6 @@ object SuspiciousPaymentTracker {
             )
         }
 
-        // Run ALL detection layers.
         val rootResult = RootDetector.check(context)
         val hookResult = HookAndModuleDetector.check(context)
         val sysResult = SystemIntegrityChecker.check(context)
@@ -125,13 +105,10 @@ object SuspiciousPaymentTracker {
             paymentAmount, paymentMode, appVersion, imei
         )
 
-        // Persist device fingerprint for "new device" detection.
         recordDeviceSeen(context, assessment.deviceFingerprint)
 
-        // Send encrypted report to AI API for remote verdict
         val aiResult = sendToAiApi(context, assessment, paymentAmount, paymentMode, appVersion, imei)
 
-        // Apply AI verdict adjustments
         var finalAssessment = assessment
         if (aiResult != null) {
             val aiAction = aiResult["action"] as? String ?: "ALLOW"
@@ -145,20 +122,17 @@ object SuspiciousPaymentTracker {
                 riskScore = coerceIn(assessment.riskScore + aiRiskAdj, 0, 100)
             )
 
-            // If AI says block IMEI, add to blocklist
             if (aiBlockImei && imei != null) {
                 ImeiBlocklistManager.blockImei(context, imei, "AI_VERDICT_BLOCK")
                 InfoTxtModifier.recordDetection(context, imei, assessment.reasons, finalAssessment.riskScore)
             }
 
-            // If AI says unblock IMEI, remove from blocklist
             if (aiUnblockImei && imei != null) {
                 ImeiBlocklistManager.unblockImei(context, imei)
                 InfoTxtModifier.clearDetection(context, imei)
             }
         }
 
-        // Super strict: block locally if ANY critical compromise detected.
         if (SecurityConfig.SUPER_STRICT_MODE &&
             (finalAssessment.isRooted || finalAssessment.isZygiskDetected ||
              finalAssessment.isCustomKernel || finalAssessment.isRootManagerDetected ||
@@ -168,22 +142,18 @@ object SuspiciousPaymentTracker {
              finalAssessment.aiVerdict == "BLOCK")) {
             finalAssessment.reasons.add("CRITICAL_COMPROMISE_BLOCKED")
 
-            // Record detection in info.txt if IMEI available
             if (SecurityConfig.INFO_TXT_ENABLED && imei != null) {
                 InfoTxtModifier.recordDetection(context, imei, finalAssessment.reasons, finalAssessment.riskScore)
             }
 
-            // Block IMEI on critical compromise
             if (SecurityConfig.IMEI_BLOCKLIST_ENABLED && imei != null) {
                 ImeiBlocklistManager.blockImei(context, imei, "CRITICAL_COMPROMISE")
             }
 
-            // Still send silent alert so admin sees the blocked attempt.
             sendSilentReport(context, finalAssessment, paymentAmount, paymentMode, appVersion, imei)
             return finalAssessment
         }
 
-        // Auto-unblock IMEI if device is now clean and AUTO_UNBLOCK_ON_CLEAN is enabled
         if (SecurityConfig.AUTO_UNBLOCK_ON_CLEAN && imei != null &&
             finalAssessment.riskScore < SecurityConfig.SUSPICIOUS_THRESHOLD &&
             !finalAssessment.isRooted && !finalAssessment.isZygiskDetected &&
@@ -192,7 +162,6 @@ object SuspiciousPaymentTracker {
             InfoTxtModifier.clearDetection(context, imei)
         }
 
-        // If risk score is high, silent-report to admin but let UI decide whether to block.
         if (finalAssessment.isSuspicious) {
             sendSilentReport(context, finalAssessment, paymentAmount, paymentMode, appVersion, imei)
         }
@@ -215,7 +184,6 @@ object SuspiciousPaymentTracker {
         val reasons = mutableListOf<String>()
         var score = 0
 
-        // --- Critical (highest weight) ---
         if (rootResult.isRooted) { score += 40; reasons.addAll(rootResult.reasons) }
         if (rootResult.isZygiskDetected) { score += 50; reasons.addAll(rootResult.reasons.filter { it.startsWith("ZYGISK") }) }
         if (rootResult.isCustomKernel) { score += 50; reasons.addAll(rootResult.reasons.filter { it.startsWith("CUSTOM_KERNEL") || it.startsWith("BOOTLOADER") || it.startsWith("VERIFIED_BOOT") || it.startsWith("VBETA") || it.startsWith("KPTR") || it.startsWith("DM_VERITY") }) }
@@ -228,26 +196,22 @@ object SuspiciousPaymentTracker {
         if (sysResult.isDebuggable) { score += 20; reasons.addAll(sysResult.reasons) }
         if (sysResult.isAdbEnabled) { score += 15; reasons.add("ADB_ENABLED") }
 
-        // --- Medium (suspicious props / setprop / telephony) ---
         if (sysResult.suspiciousProps.isNotEmpty()) {
             score += 20
             reasons.addAll(sysResult.suspiciousProps)
         }
 
-        // --- Payment-specific risk ---
         if (paymentAmount >= SecurityConfig.SUSPICIOUS_AMOUNT_THRESHOLD) {
             score += 15
             reasons.add("HIGH_PAYMENT_AMOUNT:$paymentAmount")
         }
 
-        // New device / first-time payment on this fingerprint.
         val fp = buildDeviceFingerprint(context)
         if (!isDeviceSeenBefore(context, fp)) {
             score += 10
             reasons.add("NEW_DEVICE_FINGERPRINT")
         }
 
-        // Unusual hour (midnight - 6am) for high amounts.
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         if (paymentAmount >= SecurityConfig.SUSPICIOUS_AMOUNT_THRESHOLD &&
             (hour >= 0 && hour <= 6)) {
@@ -282,10 +246,6 @@ object SuspiciousPaymentTracker {
         )
     }
 
-    /**
-     * Sends encrypted data to the AI API for remote verdict.
-     * Returns parsed verdict map or null on failure.
-     */
     private fun sendToAiApi(
         context: Context,
         assessment: PaymentRiskAssessment,
@@ -312,29 +272,15 @@ object SuspiciousPaymentTracker {
 
                 if (encryptedRequest.isNullOrEmpty()) return null
 
-                // TODO: Replace with real HTTP client (OkHttp/HttpURLConnection) + TLS pinning.
-                // Example placeholder:
-                // val request = Request.Builder()
-                //     .url(AISecurityClient.getAiEndpoint())
-                //     .post(RequestBody.create(encryptedRequest, MediaType.get("application/octet-stream")))
-                //     .addHeader("Content-Type", "application/octet-stream")
-                //     .addHeader("X-API-Version", "v1")
-                //     .build()
-                // val response = client.newCall(request).execute()
-                // val encryptedResponse = response.body?.string() ?: return null
-                // return AISecurityClient.parseAiVerdict(encryptedResponse, context)
-
-                // For now, return a default ALLOW verdict (network not yet configured)
                 return mapOf("action" to "ALLOW", "riskAdjustment" to 0, "message" to "AI_API_NOT_CONFIGURED")
             } catch (_: Exception) {
                 return null
             }
         }
 
-        return null // Synchronous return; actual result comes via callback in production
+        return null
     }
 
-    /** Send encrypted JSON report to the admin SOC endpoint (background thread). */
     private fun sendSilentReport(
         context: Context,
         assessment: PaymentRiskAssessment,
@@ -372,24 +318,13 @@ object SuspiciousPaymentTracker {
                 val json = toJson(event)
                 val bytes = json.toByteArray()
 
-                // TODO: Replace with real HTTP client (OkHttp/HttpURLConnection) + TLS pinning.
-                // Example placeholder:
-                // val request = Request.Builder()
-                //     .url(SecurityConfig.ADMIN_REPORT_ENDPOINT)
-                //     .post(RequestBody.create(bytes, MediaType.get("application/json")))
-                //     .addHeader("Content-Type", "application/json")
-                //     .build()
-                // client.newCall(request).execute()
-
-                // For now, store locally so admin can retrieve on next sync.
                 storeEventLocally(context, event)
             } catch (_: Exception) {
-                // Silent failure: never alert the user about reporting errors.
+
             }
         }
     }
 
-    /** Local fallback store (encrypted) so reports survive if network is down. */
     private fun storeEventLocally(context: Context, event: PaymentEvent) {
         val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val existing = prefs.getString("pending_events", "[]") ?: "[]"
@@ -400,7 +335,7 @@ object SuspiciousPaymentTracker {
         return try {
             val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                tm.imei // Requires READ_PHONE_STATE permission
+                tm.imei
             } else {
                 tm.deviceId
             }
@@ -420,7 +355,6 @@ object SuspiciousPaymentTracker {
         }
     }
 
-    /** Build a stable device fingerprint (no PII in plaintext - hashed). */
     fun buildDeviceFingerprint(context: Context): String {
         val parts = mutableListOf<String>()
 
@@ -432,8 +366,8 @@ object SuspiciousPaymentTracker {
         } catch (_: Exception) {}
         try {
             val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
-            parts.add(tm.deviceId)       // IMEI (permission-gated)
-            parts.add(tm.simSerialNumber) // SIM serial (permission-gated)
+            parts.add(tm.deviceId)
+            parts.add(tm.simSerialNumber)
         } catch (_: Exception) {}
         try {
             parts.add(Build.FINGERPRINT)

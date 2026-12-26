@@ -7,12 +7,6 @@ import java.io.File
 import java.io.BufferedReader
 import java.io.InputStreamReader
 
-/**
- * Layer 8: ANTI-STATIC / DYNAMIC ANALYSIS DETECTION.
- *
- * Detects debuggers, Frida, Xposed, emulators, rooted devices, and analysis
- * tools at runtime. Used to prevent reverse engineering and tampering.
- */
 data class AntiAnalysisResult(
     val isDebuggerAttached: Boolean = false,
     val isEmulator: Boolean = false,
@@ -41,13 +35,12 @@ object AntiAnalysisDetector {
     }
 
     private fun checkDebugger(result: AntiAnalysisResult) {
-        // Check if a debugger is attached via Debug.isDebuggerConnected()
+
         if (Debug.isDebuggerConnected()) {
             result.isDebuggerAttached = true
             result.reasons.add("DEBUGGER_CONNECTED")
         }
 
-        // Check via /proc/self/status tracerpid
         try {
             val statusFile = File("/proc/self/status")
             if (statusFile.exists()) {
@@ -63,7 +56,7 @@ object AntiAnalysisDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
@@ -116,12 +109,12 @@ object AntiAnalysisDetector {
                 result.reasons.add("RO_KERNEL_QEMU_1")
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
     private fun checkFrida(result: AntiAnalysisResult) {
-        // Check for Frida server/gadget processes
+
         try {
             val procDir = File("/proc")
             val pids = procDir.listFiles()?.filter { it.name.matches(Regex("\\d+")) } ?: emptyList()
@@ -135,10 +128,9 @@ object AntiAnalysisDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
 
-        // Check for Frida libraries in process maps
         try {
             val mapsFile = File("/proc/self/maps")
             if (mapsFile.exists()) {
@@ -152,10 +144,9 @@ object AntiAnalysisDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
 
-        // Check Frida-related ports via getprop or system properties
         for (prop in listOf("frida", "frida-server", "frida-gadget")) {
             val v = getSystemProp(prop)
             if (v.isNotEmpty()) {
@@ -166,7 +157,7 @@ object AntiAnalysisDetector {
     }
 
     private fun checkXposed(result: AntiAnalysisResult) {
-        // Try loading Xposed classes
+
         val xposedClasses = listOf(
             "de.robv.android.xposed.XposedBridge",
             "org.lsposed.lsposed.XposedBridge",
@@ -180,9 +171,9 @@ object AntiAnalysisDetector {
                 result.reasons.add("XPOSED_CLASS:$className")
                 return
             } catch (_: ClassNotFoundException) {
-                // Expected on clean devices
+
             } catch (_: Exception) {
-                // Other errors still suspicious
+
                 result.reasons.add("XPOSED_CLASS_ERROR:$className")
             }
         }
@@ -211,10 +202,10 @@ object AntiAnalysisDetector {
     }
 
     private fun checkAnalysisTools(context: Context, result: AntiAnalysisResult) {
-        // Check for known analysis/reverse engineering app packages
+
         val analysisPackages = listOf(
             "com.frida.server", "re.frida",
-            "com.android.tools", // Android Studio / debugging tools
+            "com.android.tools",
             "com.saurik.substrate",
             "de.robv.android.xposed.installer",
             "org.lsposed.manager",
@@ -222,9 +213,9 @@ object AntiAnalysisDetector {
             "com.chelpus.luckypatcher",
             "com.android.lucky.patchers",
             "com.dimonvideo.luckypatcher",
-            "com.zzzzz.zzz", // Xposed Installer legacy
-            "com.joesappz", // various
-            "com.android.settings.development" // dev options
+            "com.zzzzz.zzz",
+            "com.joesappz",
+            "com.android.settings.development"
         )
         try {
             val pm = context.packageManager
@@ -235,7 +226,7 @@ object AntiAnalysisDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 

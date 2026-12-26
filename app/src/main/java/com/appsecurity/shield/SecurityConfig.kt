@@ -1,59 +1,38 @@
 package com.appsecurity.shield
 
-/**
- * AppSecurity Shield — Fully Strict Configuration.
- *
- * ADMIN: Edit the values below before shipping to production.
- *
- * This config covers:
- *   - Magisk & all forks (Stable, Canary, Alpha, Delta/Kitsune, Tanuki)
- *   - KernelSU & all forks (Next, SukiSU Ultra, RKSU)
- *   - APatch & KPM
- *   - DirtyFrag / GhostLock (bootloader-unlock root)
- *   - SUSFS / susfs4ksu kernel-level hiding patches
- *   - All Zygisk forks
- *   - Custom kernel detection (kernel strings, /proc/version, bootloader state)
- *   - Frida / Gadget, LSPosed / Xposed, Substrate
- */
 object SecurityConfig {
 
-    // ========================================================================
-    // STRICT MODE
-    // ========================================================================
     const val SUPER_STRICT_MODE = true
     const val SUSPICIOUS_THRESHOLD = 40
     const val SUSPICIOUS_AMOUNT_THRESHOLD = 10_000.0
     const val ADMIN_REPORT_ENDPOINT = "https://soc.your-app.example.com/v1/security/event"
     const val EXPECTED_SIGNATURE_SHA256 = "REPLACE_WITH_YOUR_RELEASE_CERT_SHA256"
 
-    // ========================================================================
-    // ALL ROOT MANAGER PACKAGES (installed APKs)
-    // ========================================================================
     val ROOT_MANAGER_PACKAGES = listOf(
-        // --- Official Magisk & channels ---
+
         "com.topjohnwu.magisk",
         "com.topjohnwu.magisk.manager",
-        // --- Magisk forks ---
-        "io.github.jordan231111.magisk",      // KitsuneMagisk (Jordan fork)
-        "com.topjohnwu.magisk.alpha",          // Magisk Alpha (vvb2060)
-        "com.topjohnwu.magisk.delta",          // Magisk Delta / Kitsune Mask (HuskyDG)
-        "com.magisk.delta",                    // Magisk Delta alt
-        "com.tanuki.magisk",                   // Tanuki Magisk
-        "org.tanuki.magisk",                   // Tanuki Magisk alt
-        // --- KernelSU & forks ---
-        "com.kernelsu",                        // KernelSU manager
-        "org.kernelsu",                        // KernelSU manager alt
-        "com.kernelsunext",                    // KernelSU Next
+
+        "io.github.jordan231111.magisk",
+        "com.topjohnwu.magisk.alpha",
+        "com.topjohnwu.magisk.delta",
+        "com.magisk.delta",
+        "com.tanuki.magisk",
+        "org.tanuki.magisk",
+
+        "com.kernelsu",
+        "org.kernelsu",
+        "com.kernelsunext",
         "org.kernelsunext",
-        "com.sukisu",                          // SukiSU Ultra
+        "com.sukisu",
         "org.sukisu",
-        "com.rksu",                            // RKSU
+        "com.rksu",
         "org.rksu",
-        // --- APatch ---
-        "com.androidpatch.apatch",             // APatch manager
+
+        "com.androidpatch.apatch",
         "org.apatch",
         "com.bmax121.apatch",
-        // --- Legacy / other root managers ---
+
         "eu.chainfire.supersu",
         "com.noshufou.android.su",
         "com.thirdparty.superuser",
@@ -76,7 +55,7 @@ object SecurityConfig {
         "com.joeykrim.rootcheckfree",
         "com.noshufou.android.su.elite",
         "com.koushikdutta.rommanager.clockworkmod",
-        // --- Root cloaking / hiding managers ---
+
         "org.lsposed.shamiko",
         "com.snake4.zygiskassistant",
         "com.mhmrdd.nohello",
@@ -86,14 +65,13 @@ object SecurityConfig {
         "com.frknkrc44.hmaoss",
         "dr.tsng.hidemyapplist",
         "org.lsposed.hidemyapplist",
-        // --- Play Integrity bypass modules ---
+
         "com.kowx712.playintegrityfix",
         "org.osm0sis.playintegrityfork",
         "com.trickystore",
         "com.tricky.store"
     )
 
-    // Root manager process names (scanned in /proc/*/cmdline)
     val ROOT_MANAGER_PROCESS_NAMES = listOf(
         "magisk", "magiskd", "magiskinit", "magiskboot", "magiskhide",
         "kitsune", "tanuki", "magiskdelta",
@@ -107,30 +85,28 @@ object SecurityConfig {
         "shamiko", "frida-server", "frida-gadget", "gadget"
     )
 
-    // Root manager filesystem paths (including all forks)
     val ROOT_MANAGER_PATHS = listOf(
-        // Magisk
+
         "/sbin/.magisk", "/sbin/.magisk/magisk", "/sbin/.magisk/mirror",
         "/data/adb/magisk", "/data/adb/magisk/magisk", "/data/adb/magisk/magiskd",
         "/data/adb/magisk/magiskinit", "/data/adb/magisk/magiskboot",
         "/data/adb/magisk.db", "/data/adb/magisk.img",
         "/cache/magisk", "/data/adb/magisk.apk",
-        // Kitsune / Tanuki
+
         "/data/adb/modules/kitsune", "/data/adb/modules/tanuki",
         "/data/adb/modules/magiskdelta",
-        // KernelSU
+
         "/data/adb/ksu", "/data/adb/ksud",
         "/data/adb/modules/kernelsu", "/data/adb/modules/kernelsunext",
         "/data/adb/modules/sukisu", "/data/adb/modules/rksu",
-        // APatch
+
         "/data/adb/apatch", "/data/adb/apatch_modules",
         "/data/adb/modules/apatch", "/data/adb/modules/kpm",
-        // Generic data/adb
+
         "/data/adb/modules", "/data/adb/zygisk", "/data/adb/aplist",
         "/data/adb/deny.list", "/data/adb/ksud", "/data/adb/tricky_stpre"
     )
 
-    // SUSFS / susfs4ksu kernel-level hiding patch paths
     val SUSFS_PATHS = listOf(
         "/data/adb/modules/susfs4ksu",
         "/data/adb/modules/susfs",
@@ -140,11 +116,6 @@ object SecurityConfig {
         "/data/adb/modules/susfs_metamodule"
     )
 
-    // ========================================================================
-    // CUSTOM KERNEL DETECTION STRINGS
-    // ========================================================================
-    // Strings that appear in /proc/version, /proc/sys/kernel/osrelease,
-    // /proc/sys/kernel/version when a custom kernel is running.
     val CUSTOM_KERNEL_STRINGS = listOf(
         "kernelsu", "ksu", "apatch", "kernelpatch", "sukisu", "rksu",
         "kitsune", "tanuki", "magiskdelta", "dirtyfrag", "ghostlock",
@@ -155,7 +126,6 @@ object SecurityConfig {
         "calyx", "replicant", "copperhead"
     )
 
-    // /proc/cmdline indicators of custom kernel / disabled verity
     val CUSTOM_KERNEL_CMDLINE = listOf(
         "androidboot.veritymode=eio",
         "androidboot.veritymode=restart",
@@ -166,15 +136,11 @@ object SecurityConfig {
         "kernelsu", "apatch", "susfs"
     )
 
-    // Suspicious kernel modules (loaded in /proc/modules)
     val SUSPICIOUS_KERNEL_MODULES = listOf(
         "kernelsu", "ksu", "apatch", "kernelpatch", "kpm", "susfs",
         "sukisu", "rksu", "magisk", "zygisk"
     )
 
-    // ========================================================================
-    // SU & ROOT BINARY PATHS (extended for all forks)
-    // ========================================================================
     val SU_PATHS = listOf(
         "/system/bin/su", "/system/xbin/su", "/sbin/su", "/system/su",
         "/system/bin/.ext/.su", "/system/usr/we-need-root/su",
@@ -182,24 +148,21 @@ object SecurityConfig {
         "/data/local/bin/su", "/data/app/eu.chainfire.supersu*/",
         "/system/sd/xbin/su", "/system/bin/failsafe/su",
         "/data/local/tmp/su",
-        // Magisk
+
         "/data/adb/magisk", "/data/adb/modules", "/data/adb/zygisk",
         "/data/adb/aplist", "/data/adb/deny.list", "/data/adb/ksud",
         "/data/adb/tricky_stpre", "/data/adb/magisk.apk",
         "/data/adb/magisk_merge", "/data/adb/magisk_debug",
         "/data/adb/magisk.img", "/data/adb/magisk.db", "/data/adb/modules.d",
         "/sbin/.magisk", "/cache/magisk",
-        // KernelSU / APatch
+
         "/data/adb/ksu", "/data/adb/apatch", "/data/adb/apatch_modules",
-        // Magisk tmp / ramdisk
+
         "/debug_ramdisk/.magisk", "/data/adb/magisk/zips",
         "/data/adb/magisk/magisk", "/data/adb/magisk/boot.img",
         "/data/adb/magisk/init"
     )
 
-    // ========================================================================
-    // ZYGISK / NATIVE INJECTION PATHS
-    // ========================================================================
     val ZYGISK_PATHS = listOf(
         "/data/adb/modules/*/zygisk/lib",
         "/data/adb/modules/*/zygisk/loader32.so",
@@ -225,7 +188,6 @@ object SecurityConfig {
         "/data/adb/modules/playintegrityfork"
     )
 
-    // Zygisk fork packages
     val ZYGISK_FORK_PACKAGES = listOf(
         "app.zygisknext", "com.drtsng.zygisknext", "org.lsposed.zygisknext",
         "com.performanc.rezygisk", "org.rezygisk",
@@ -237,7 +199,6 @@ object SecurityConfig {
         "com.verybaad.znnext", "org.znnext"
     )
 
-    // Zygisk module IDs (found in module.prop)
     val ZYGISK_MODULE_IDS = listOf(
         "zygisk", "zygisknext", "rezygisk", "neozygisk", "nyazygisk",
         "onyxzygisk", "vexzygisk", "yukizygisk", "znnext",
@@ -246,9 +207,6 @@ object SecurityConfig {
         "trickystore", "susfs4ksu", "susfs"
     )
 
-    // ========================================================================
-    // FRIDA / GADGET
-    // ========================================================================
     val FRIDA_PACKAGES = listOf(
         "re.frida.server", "re.frida.gadget", "re.frida", "frida",
         "frida-server", "frida-gadget", "com.frida", "io.frida"
@@ -258,9 +216,6 @@ object SecurityConfig {
         "gadget", "frida-agent", "frida-core", "frida-java"
     )
 
-    // ========================================================================
-    // XPosed / LSPosed
-    // ========================================================================
     val XPosed_LSPosed_PACKAGES = listOf(
         "de.robv.android.xposed", "de.robv.android.xposed.installer",
         "org.lsposed.lsposed", "org.lsposed.manager", "org.lsposed.xposed",
@@ -278,9 +233,6 @@ object SecurityConfig {
         "org.lsposed.hiddenapibypass"
     )
 
-    // ========================================================================
-    // SYSTEM PROPERTIES (root, zygisk, kernel, bootloader)
-    // ========================================================================
     val SUSPICIOUS_SYSTEM_PROPERTIES = mapOf(
         "ro.debuggable" to "1",
         "ro.secure" to "0",
@@ -312,9 +264,6 @@ object SecurityConfig {
         "ro.boot.verifiedbootstate" to null
     )
 
-    // ========================================================================
-    // ROOT / ROOT-CLOAKING PACKAGE NAMES (partial match)
-    // ========================================================================
     val ROOT_PACKAGE_NAMES = listOf(
         "com.noshufou.android.su", "com.thirdparty.superuser",
         "eu.chainfire.supersu", "com.koushikdutta.superuser",
@@ -350,9 +299,6 @@ object SecurityConfig {
         "com.frknkrc44.hmaoss"
     )
 
-    // ========================================================================
-    // ANALYSIS TOOL PROCESSES (scanned in /proc/*/cmdline)
-    // ========================================================================
     val ANALYSIS_TOOL_PROCESSES = listOf(
         "frida", "gadget", "xposed", "riru", "substrate",
         "dirtyfrag", "ghostlock", "susfs", "ksud",
@@ -363,19 +309,14 @@ object SecurityConfig {
         "hidemyapplist", "hma_oss", "playintegrity"
     )
 
-    // ========================================================================
-    // AI API CONFIGURATION
-    // ========================================================================
     const val AI_API_ENABLED = true
     const val AI_API_TIMEOUT_MS = 10_000
     const val AI_API_MAX_RETRIES = 3
     const val AI_API_XOR_KEY = 0x5A
 
-    // IMEI blocklist settings
     const val IMEI_BLOCKLIST_ENABLED = true
     const val AUTO_UNBLOCK_ON_CLEAN = true
     const val BLOCKLIST_RETENTION_DAYS = 90
 
-    // Info.txt settings
     const val INFO_TXT_ENABLED = true
 }

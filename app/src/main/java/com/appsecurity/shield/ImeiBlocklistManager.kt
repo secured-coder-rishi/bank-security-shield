@@ -9,14 +9,6 @@ import androidx.security.crypto.MasterKeys
 import java.security.GeneralSecurityException
 import java.util.*
 
-/**
- * Layer 6: ENCRYPTED IMEI BLOCKLIST MANAGER.
- *
- * Stores blocked device IMEIs in AES-GCM encrypted SharedPreferences so the
- * AI API and any static/dynamic analysis cannot read the plaintext blocklist.
- * The key is generated and stored in the Android Keystore (hardware-backed
- * when available) and never appears in the DEX or source code.
- */
 object ImeiBlocklistManager {
 
     private const val PREF_NAME = "app_security_imei_blocklist"
@@ -40,7 +32,7 @@ object ImeiBlocklistManager {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             )
         } catch (e: GeneralSecurityException) {
-            // Fallback to regular SharedPreferences if EncryptedSharedPreferences unavailable
+
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         } catch (e: Exception) {
             context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -52,7 +44,6 @@ object ImeiBlocklistManager {
         return encryptedPrefs ?: context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
     }
 
-    /** Returns the SHA-256 hash of the IMEI (we never store plaintext IMEI). */
     fun hashImei(imei: String): String {
         return try {
             val md = java.security.MessageDigest.getInstance("SHA-256")

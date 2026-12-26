@@ -6,26 +6,11 @@ import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.*
 
-/**
- * Layer 9: SECURE INFO.TXT MODIFIER.
- *
- * When root or compromise is detected, this module modifies a secure
- * info.txt file in the app's private external/files directory to record
- * the detection event. The file is written with a timestamp, detection
- * reasons, and a SHA-256 hash of the event for integrity.
- *
- * The file path and content are obfuscated so static analysis cannot
- * easily locate or predict the modification.
- */
 object InfoTxtModifier {
 
-    private const val FILE_NAME = "a9f3b2c1.dat" // obfuscated name for info.txt
+    private const val FILE_NAME = "a9f3b2c1.dat"
     private const val MARKER = "APP_SEC_V1"
 
-    /**
-     * Records a root/compromise detection event to the secure info file.
-     * Called by the security shield when any critical detection occurs.
-     */
     fun recordDetection(
         context: Context,
         imei: String?,
@@ -38,26 +23,19 @@ object InfoTxtModifier {
             val imeiHash = imei?.let { hashIdentifier(it) } ?: "unknown"
             val reasonsStr = reasons.joinToString("|")
 
-            // Build the record line
             val record = "$MARKER|$timestamp|$imeiHash|$riskScore|$reasonsStr"
 
-            // Append to file (create if not exists)
             file.parentFile?.mkdirs()
             val fos = FileOutputStream(file, true)
             fos.write((record + "\n").toByteArray())
             fos.close()
 
-            // Also write a summary marker file
             writeSummaryMarker(context, timestamp, imeiHash, riskScore, reasonsStr)
         } catch (_: Exception) {
-            // Silent failure - never crash the app
+
         }
     }
 
-    /**
-     * Clears the detection record when the device is verified clean.
-     * Called when AI verification passes and no root is detected.
-     */
     fun clearDetection(context: Context, imei: String?) {
         try {
             val file = getInfoFile(context)
@@ -69,13 +47,10 @@ object InfoTxtModifier {
                 markerFile.delete()
             }
         } catch (_: Exception) {
-            // Silent failure
+
         }
     }
 
-    /**
-     * Checks if a previous detection record exists for this device.
-     */
     fun hasPreviousDetection(context: Context, imei: String?): Boolean {
         try {
             val file = getInfoFile(context)
@@ -88,9 +63,6 @@ object InfoTxtModifier {
         }
     }
 
-    /**
-     * Returns the number of detection events recorded.
-     */
     fun getDetectionCount(context: Context): Int {
         try {
             val file = getInfoFile(context)
@@ -101,13 +73,8 @@ object InfoTxtModifier {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Private helpers
-    // -----------------------------------------------------------------------
-
     private fun getInfoFile(context: Context): File {
-        // Store in app's private external files directory if available,
-        // otherwise internal files directory.
+
         val externalDir = context.getExternalFilesDir(null)
         return if (externalDir != null) {
             File(externalDir, FILE_NAME)
@@ -132,7 +99,7 @@ object InfoTxtModifier {
             val content = "$MARKER|$timestamp|$hashHex"
             markerFile.writeText(content)
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 

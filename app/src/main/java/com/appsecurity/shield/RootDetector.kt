@@ -6,16 +6,6 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
 
-/**
- * Layer 1: ROOT DETECTION (Fully Strict — Latest Root Tricks).
- *
- * Detects rooted devices, ALL root manager forks, ALL Zygisk forks,
- * custom kernels, SUSFS kernel patches, Riru, DirtyFrag/GhostLock,
- * root-cloaking apps, DenyList, Shamiko, HMA-OSS, and common root-hiding
- * modules. Also integrates anti-analysis detection.
- *
- * Returns a structured RootCheckResult with every detection vector.
- */
 data class RootCheckResult(
     val isRooted: Boolean = false,
     val isZygiskDetected: Boolean = false,
@@ -35,42 +25,29 @@ object RootDetector {
     fun check(context: Context): RootCheckResult {
         val result = RootCheckResult()
 
-        // 1. Check for su binary in known paths (all forks).
         checkSuBinary(result)
 
-        // 2. Check build props (test-keys, debuggable, etc.).
         checkBuildProps(result)
 
-        // 3. Check installed root / root-cloaking packages (all forks).
         checkInstalledPackages(context, result)
 
-        // 4. Check Magisk / Zygisk specific directories & files.
         checkMagiskZygisk(result)
 
-        // 5. Dedicated Zygisk fork detection (all known forks).
         checkZygiskForks(result)
 
-        // 6. Custom kernel detection (KernelSU, APatch, SukiSU, Kitsune, Tanuki, etc.).
         checkCustomKernel(result)
 
-        // 7. Root manager forks (KernelSU, APatch, Kitsune, Tanuki, etc.).
         checkRootManagerForks(context, result)
 
-        // 8. Latest root tricks: DirtyFrag, GhostLock, Riru, SUSFS.
         checkLatestRootTricks(result)
 
-        // 9. Anti-analysis detection (debugger, Frida, Xposed, emulator).
         checkAntiAnalysis(context, result)
 
-        // 10. Runtime.exec based checks (which su, mount, etc.).
         checkRuntimeCommands(result)
 
         return result
     }
 
-    // -----------------------------------------------------------------------
-    // 1. su binary
-    // -----------------------------------------------------------------------
     private fun checkSuBinary(result: RootCheckResult) {
         for (path in SecurityConfig.SU_PATHS) {
             val file = File(path)
@@ -82,7 +59,6 @@ object RootDetector {
             }
         }
 
-        // Test by trying to execute 'su' via Runtime.
         try {
             val process = Runtime.getRuntime().exec("su -c id")
             val output = readStream(process.inputStream)
@@ -94,13 +70,10 @@ object RootDetector {
             }
             process.destroy()
         } catch (_: Exception) {
-            // su not executable - normal on non-rooted devices.
+
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 2. Build props
-    // -----------------------------------------------------------------------
     private fun checkBuildProps(result: RootCheckResult) {
         val tags = android.os.Build.TAGS
         if (tags.contains("test-keys", ignoreCase = true)) {
@@ -128,9 +101,6 @@ object RootDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 3. Installed packages
-    // -----------------------------------------------------------------------
     private fun checkInstalledPackages(context: Context, result: RootCheckResult) {
         val pm: PackageManager = context.packageManager
         val installed = pm.getInstalledApplications(PackageManager.GET_META_DATA)
@@ -153,11 +123,8 @@ object RootDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 4. Magisk / Zygisk paths (instant strict)
-    // -----------------------------------------------------------------------
     private fun checkMagiskZygisk(result: RootCheckResult) {
-        // --- Instant strict root: /data/adb/modules folder ---
+
         val modulesDir = File("/data/adb/modules")
         if (modulesDir.exists() && modulesDir.isDirectory) {
             result.isRooted = true
@@ -166,7 +133,6 @@ object RootDetector {
             return
         }
 
-        // --- Specific root indicator: /data/adb/ksud file ---
         val ksudFile = File("/data/adb/ksud")
         if (ksudFile.exists()) {
             result.isRooted = true
@@ -175,7 +141,6 @@ object RootDetector {
             return
         }
 
-        // --- Specific root indicator: /data/adb/tricky_stpre ---
         val trickyFile = File("/data/adb/tricky_stpre")
         if (trickyFile.exists()) {
             result.isRooted = true
@@ -207,13 +172,9 @@ object RootDetector {
             }
         }
 
-        // Check for Magisk Manager process name via /proc.
         checkProcessesForRoot(result)
     }
 
-    // -----------------------------------------------------------------------
-    // 5. Zygisk forks
-    // -----------------------------------------------------------------------
     private fun checkZygiskForks(result: RootCheckResult) {
         val zygiskResult = ZygiskDetector.check()
         if (zygiskResult.isZygiskDetected) {
@@ -225,9 +186,6 @@ object RootDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 6. Custom kernel detection
-    // -----------------------------------------------------------------------
     private fun checkCustomKernel(result: RootCheckResult) {
         val kernelResult = KernelDetector.check()
         if (kernelResult.isCustomKernel) {
@@ -239,9 +197,6 @@ object RootDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 7. Root manager forks (KernelSU, APatch, Kitsune, Tanuki, etc.)
-    // -----------------------------------------------------------------------
     private fun checkRootManagerForks(context: Context, result: RootCheckResult) {
         val rmResult = RootManagerDetector.check(context)
         if (rmResult.isRootManagerDetected) {
@@ -253,11 +208,8 @@ object RootDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 8. Latest root tricks: DirtyFrag, GhostLock, Riru, SUSFS, etc.
-    // -----------------------------------------------------------------------
     private fun checkLatestRootTricks(result: RootCheckResult) {
-        // DirtyFrag / GhostLock - bootloader unlock session root
+
         val dirtyFragPaths = listOf(
             "/data/local/tmp/dirtyfrag",
             "/data/local/tmp/ghostlock",
@@ -275,7 +227,6 @@ object RootDetector {
             }
         }
 
-        // Riru (legacy Xposed framework, still used with LSPosed)
         val riruPaths = listOf(
             "/data/adb/modules/riru",
             "/data/adb/riru",
@@ -292,7 +243,6 @@ object RootDetector {
             }
         }
 
-        // SUSFS kernel patches
         val susfsPaths = listOf(
             "/data/adb/modules/susfs4ksu",
             "/data/adb/modules/susfs",
@@ -311,7 +261,6 @@ object RootDetector {
             }
         }
 
-        // KernelSU Next / SukiSU Ultra specific paths
         val ksuNextPaths = listOf(
             "/data/adb/modules/kernelsunext",
             "/data/adb/modules/sukisu_ultra",
@@ -328,9 +277,6 @@ object RootDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 9. Anti-analysis detection
-    // -----------------------------------------------------------------------
     private fun checkAntiAnalysis(context: Context, result: RootCheckResult) {
         val aaResult = AntiAnalysisDetector.check(context)
         if (aaResult.isDebuggerAttached ||
@@ -339,16 +285,13 @@ object RootDetector {
             aaResult.isEmulator ||
             aaResult.isDebugBuild) {
             result.isAntiAnalysisTriggered = true
-            result.isRooted = true // Anti-analysis triggered = treat as compromised
+            result.isRooted = true
             result.antiAnalysisReasons.addAll(aaResult.reasons)
             result.reasons.addAll(aaResult.reasons.map { "ANTI_ANALYSIS:$it" })
             result.details.putAll(aaResult.details)
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 10. Runtime commands
-    // -----------------------------------------------------------------------
     private fun checkRuntimeCommands(result: RootCheckResult) {
         val commands = listOf(
             arrayOf("which", "su"),
@@ -369,7 +312,7 @@ object RootDetector {
                 }
                 process.destroy()
             } catch (_: Exception) {
-                // Ignore - command not available on clean devices.
+
             }
         }
     }
@@ -397,7 +340,7 @@ object RootDetector {
                 }
             }
         } catch (_: Exception) {
-            // /proc may be restricted on some devices.
+
         }
     }
 

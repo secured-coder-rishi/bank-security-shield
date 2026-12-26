@@ -6,12 +6,6 @@ import java.io.File
 import java.io.InputStreamReader
 import java.io.BufferedReader
 
-/**
- * Layer 2: HOOK / MODULE DETECTION.
- *
- * Detects LSPosed, Xposed, Frida, Substrate, Cydia, dynamic class-loading,
- * and system-level instrumentation that attackers use to bypass banking checks.
- */
 data class HookCheckResult(
     val isHooked: Boolean = false,
     val reasons: MutableList<String> = mutableListOf(),
@@ -23,22 +17,16 @@ object HookAndModuleDetector {
     fun check(context: Context): HookCheckResult {
         val result = HookCheckResult()
 
-        // 1. Check for Xposed / LSPosed installed packages.
         checkXposedPackages(context, result)
 
-        // 2. Check for Frida / Gadget packages & processes.
         checkFridaPackages(context, result)
 
-        // 3. Check for XposedBridge / substrate classes loaded in this process.
         checkLoadedClassesForHooks(result)
 
-        // 4. Check native libraries in the app's process maps for frida-gadget.
         checkProcessMapsForFrida(result)
 
-        // 5. Check for Substrate / Cydia mobile substrate files.
         checkSubstrateFiles(result)
 
-        // 6. Check for LSPosed module XML / config files.
         checkLsposedConfigs(result)
 
         return result
@@ -57,7 +45,7 @@ object HookAndModuleDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
@@ -74,13 +62,12 @@ object HookAndModuleDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
     private fun checkLoadedClassesForHooks(result: HookCheckResult) {
-        // Attempt to load known Xposed/LSPosed/Frida classes. If they resolve,
-        // the framework is present in the classloader / bootclasspath.
+
         val classesToTry = listOf(
             "de.robv.android.xposed.XposedBridge",
             "org.lsposed.lsposed.XposedBridge",
@@ -96,16 +83,16 @@ object HookAndModuleDetector {
                 result.reasons.add("HOOK_CLASS_LOADED:$className")
                 result.details["hooked_class"] = className
             } catch (_: ClassNotFoundException) {
-                // Expected on clean devices.
+
             } catch (_: Exception) {
-                // Other classload errors still suggest tampering.
+
                 result.reasons.add("HOOK_CLASS_ERROR:$className")
             }
         }
     }
 
     private fun checkProcessMapsForFrida(result: HookCheckResult) {
-        // Read /proc/self/maps and look for frida-gadget / frida-server shared libs.
+
         try {
             val mapsFile = File("/proc/self/maps")
             if (mapsFile.exists()) {
@@ -121,7 +108,7 @@ object HookAndModuleDetector {
                 }
             }
         } catch (_: Exception) {
-            // /proc/self/maps may be restricted.
+
         }
     }
 

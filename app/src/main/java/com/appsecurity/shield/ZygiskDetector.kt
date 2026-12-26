@@ -4,31 +4,6 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
 
-/**
- * Layer 2.5: ZYGISK FORK DETECTION (Dedicated).
- *
- * Detects every known Zygisk implementation fork and root-hiding Zygisk module:
- *   - Magisk built-in Zygisk
- *   - Zygisk Next (ZygiskNext)
- *   - ReZygisk
- *   - NeoZygisk
- *   - NyaZygisk
- *   - OnyxZygisk
- *   - VexZygisk
- *   - YukiZygisk
- *   - ZNNext
- *   - HMA-OSS (Hide My Applist OSS Zygisk module)
- *   - Shamiko, Zygisk-Assistant, NoHello, Treat Wheel
- *
- * Detection vectors:
- *   1. System properties (ro.dalvik.vm.native.bridge, magisk.version, etc.)
- *   2. Process enumeration in /proc (magiskd, zygisk, fork names)
- *   3. File paths (zygisk loader .so files, module.prop, module configs)
- *   4. Anonymous executable memory in /proc/self/maps (native injection)
- *   5. LD_PRELOAD environment variable
- *   6. Mount namespace anomalies (/proc/self/mountinfo)
- *   7. Magisk daemon socket & bind mounts
- */
 data class ZygiskCheckResult(
     val isZygiskDetected: Boolean = false,
     val forkName: String = "",
@@ -52,9 +27,6 @@ object ZygiskDetector {
         return result
     }
 
-    // -----------------------------------------------------------------------
-    // 1. System properties
-    // -----------------------------------------------------------------------
     private fun checkSystemProperties(result: ZygiskCheckResult) {
         val zygiskProps = listOf(
             "ro.dalvik.vm.native.bridge",
@@ -76,8 +48,6 @@ object ZygiskDetector {
             }
         }
 
-        // ro.dalvik.vm.native.bridge is the canonical Zygisk injection point.
-        // If set to anything non-empty, Zygisk (or a fork) is loaded into Zygote.
         val nativeBridge = getSystemProp("ro.dalvik.vm.native.bridge")
         if (nativeBridge.isNotEmpty()) {
             result.isZygiskDetected = true
@@ -87,9 +57,6 @@ object ZygiskDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 2. Process list scan via /proc
-    // -----------------------------------------------------------------------
     private fun checkProcessList(result: ZygiskCheckResult) {
         try {
             val procDir = File("/proc")
@@ -111,17 +78,14 @@ object ZygiskDetector {
                 }
             }
         } catch (_: Exception) {
-            // /proc may be restricted.
+
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 3. Zygisk file / library scanning
-    // -----------------------------------------------------------------------
     private fun checkZygiskFiles(result: ZygiskCheckResult) {
-        // Check specific Zygisk loader .so files and module.prop artifacts.
+
         for (p in SecurityConfig.ZYGISK_PATHS) {
-            // Handle glob-style paths manually (*).
+
             val matches = globMatch(p)
             for (m in matches) {
                 result.isZygiskDetected = true
@@ -131,7 +95,6 @@ object ZygiskDetector {
             }
         }
 
-        // Check module.prop files for Zygisk module IDs under /data/adb/modules/*/
         try {
             val modulesDir = File("/data/adb/modules")
             if (modulesDir.exists() && modulesDir.isDirectory) {
@@ -150,7 +113,7 @@ object ZygiskDetector {
                                 return
                             }
                         }
-                        // Also check for generic zygisk keyword in module.prop
+
                         if (content.contains("zygisk")) {
                             result.isZygiskDetected = true
                             if (result.forkName.isEmpty()) result.forkName = "ZYGISK_MODULE_GENERIC"
@@ -161,13 +124,10 @@ object ZygiskDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 4. Anonymous executable memory detection (native code injection)
-    // -----------------------------------------------------------------------
     private fun checkAnonymousExecutableMemory(result: ZygiskCheckResult) {
         try {
             val mapsFile = File("/proc/self/maps")
@@ -184,13 +144,8 @@ object ZygiskDetector {
                     val perms = parts[1]
                     val path = parts[5]
 
-                    // Executable permission (x) present
                     val isExecutable = perms.contains("x")
 
-                    // Anonymous / non-file-backed memory:
-                    //   - path is empty (MAP_PRIVATE anonymous)
-                    //   - path is "/dev/zero (deleted)" (MAP_SHARED anonymous)
-                    //   - path starts with "[anon:" (prctl renamed anonymous VMA)
                     val isAnonymous = path.isEmpty() ||
                         path == "/dev/zero (deleted)" ||
                         path.startsWith("[anon:")
@@ -205,15 +160,12 @@ object ZygiskDetector {
                 }
             }
         } catch (_: Exception) {
-            // /proc/self/maps may be restricted.
+
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 5. LD_PRELOAD environment variable
-    // -----------------------------------------------------------------------
     private fun checkLdPreload(result: ZygiskCheckResult) {
-        // Check /proc/self/environ for LD_PRELOAD (Zygisk uses LD_PRELOAD to load loader).
+
         try {
             val environFile = File("/proc/self/environ")
             if (environFile.exists()) {
@@ -230,10 +182,9 @@ object ZygiskDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
 
-        // Also check via System.getenv (may not see all on newer Android).
         val preload = System.getenv("LD_PRELOAD")
         if (preload.isNotEmpty()) {
             result.isZygiskDetected = true
@@ -243,12 +194,8 @@ object ZygiskDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 6. Mount namespace analysis
-    // -----------------------------------------------------------------------
     private fun checkMountNamespace(result: ZygiskCheckResult) {
-        // Zygisk DenyList + Shamiko use mount namespaces to unmount /data/adb etc.
-        // Anomalous mounts in our own process namespace are a strong signal.
+
         try {
             val mountInfo = File("/proc/self/mountinfo")
             if (mountInfo.exists()) {
@@ -265,15 +212,12 @@ object ZygiskDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 7. Magisk daemon socket / bind mount detection
-    // -----------------------------------------------------------------------
     private fun checkMagiskDaemon(result: ZygiskCheckResult) {
-        // Magisk daemon creates sockets and bind mounts under /data/adb and /sbin/.magisk
+
         val daemonPaths = listOf(
             "/sbin/.magisk/magisk",
             "/sbin/.magisk/mirror",
@@ -291,7 +235,6 @@ object ZygiskDetector {
             }
         }
 
-        // Check for magisk socket in /dev/socket or /data/adb
         try {
             val sockDirs = listOf(File("/dev/socket"), File("/data/adb"))
             for (d in sockDirs) {
@@ -309,15 +252,10 @@ object ZygiskDetector {
                 }
             }
         } catch (_: Exception) {
-            // ignore
+
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Helpers
-    // -----------------------------------------------------------------------
-
-    /** Simple glob match: supports a single trailing * on the last path segment. */
     private fun globMatch(pattern: String): List<String> {
         val results = mutableListOf<String>()
         if (!pattern.contains("*")) {

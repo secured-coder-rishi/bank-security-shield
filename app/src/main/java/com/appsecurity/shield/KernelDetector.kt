@@ -4,15 +4,6 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
 
-/**
- * Layer 2.5: CUSTOM KERNEL DETECTION.
- *
- * Detects custom kernels used by root managers (KernelSU, APatch, SukiSU, RKSU,
- * Magisk Delta/Kitsune/Tanuki, DirtyFrag, GhostLock) via kernel strings,
- * /proc/version, /proc/cmdline, build text, kptr_restrict, and bootloader state.
- *
- * References: SUSFS/susfs4ksu, KernelSU Next, APatch, Kernel strings leak custom kernels.
- */
 data class KernelCheckResult(
     val isCustomKernel: Boolean = false,
     val kernelType: String = "",
@@ -36,9 +27,6 @@ object KernelDetector {
         return result
     }
 
-    // -----------------------------------------------------------------------
-    // 1. Kernel identity string (uname -r style via /proc/sys/kernel/osrelease)
-    // -----------------------------------------------------------------------
     private fun checkKernelString(result: KernelCheckResult) {
         val osRelease = readFile("/proc/sys/kernel/osrelease")
         if (osRelease.isNotEmpty()) {
@@ -55,7 +43,6 @@ object KernelDetector {
             }
         }
 
-        // Also try uname via getprop-like ro.kernel.* properties
         for (prop in listOf("ro.kernel.kernelsu", "ro.kernel.apatch", "ro.kernel.sukisu", "ro.kernel.rksu")) {
             val v = getSystemProp(prop)
             if (v.isNotEmpty()) {
@@ -67,9 +54,6 @@ object KernelDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 2. /proc/version — custom kernel build text leaks
-    // -----------------------------------------------------------------------
     private fun checkProcVersion(result: KernelCheckResult) {
         val version = readFile("/proc/version")
         if (version.isNotEmpty()) {
@@ -84,7 +68,7 @@ object KernelDetector {
                     return
                 }
             }
-            // "-dirty" suffix is a classic custom-kernel giveaway
+
             if (lower.contains("-dirty")) {
                 result.isCustomKernel = true
                 if (result.kernelType.isEmpty()) result.kernelType = "CUSTOM_KERNEL_DIRTY"
@@ -94,9 +78,6 @@ object KernelDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 3. /proc/cmdline — boot args revealing custom kernel / root
-    // -----------------------------------------------------------------------
     private fun checkProcCmdline(result: KernelCheckResult) {
         val cmdline = readFile("/proc/cmdline")
         if (cmdline.isNotEmpty()) {
@@ -110,7 +91,7 @@ object KernelDetector {
                     result.details["kernel_cmdline_match"] = sig
                 }
             }
-            // androidboot.verity disabled / verity mode eio/restart
+
             if (lower.contains("androidboot.veritymode=eio") ||
                 lower.contains("androidboot.veritymode=restart") ||
                 lower.contains("androidboot.verity=none")) {
@@ -121,11 +102,8 @@ object KernelDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 4. Bootloader state — LOCKED vs UNLOCKED
-    // -----------------------------------------------------------------------
     private fun checkBootloaderState(result: KernelCheckResult) {
-        // ro.boot.flash.locked: 1 = locked, 0 = unlocked (Android 12+ bootconfig)
+
         val flashLocked = getSystemProp("ro.boot.flash.locked")
         if (flashLocked == "0") {
             result.isCustomKernel = true
@@ -134,7 +112,6 @@ object KernelDetector {
             result.details["bootloader"] = "unlocked"
         }
 
-        // ro.boot.vbmeta.device_state: locked / unlocked / custom
         val vbmeta = getSystemProp("ro.boot.vbmeta.device_state")
         if (vbmeta.isNotEmpty() && vbmeta != "locked") {
             result.isCustomKernel = true
@@ -143,7 +120,6 @@ object KernelDetector {
             result.details["vbmeta_state"] = vbmeta
         }
 
-        // ro.boot.verifiedbootstate: orange/red on custom/unlocked
         val vbs = getSystemProp("ro.boot.verifiedbootstate")
         if (vbs.isNotEmpty() && vbs != "green") {
             result.isCustomKernel = true
@@ -152,7 +128,6 @@ object KernelDetector {
             result.details["verified_boot_state"] = vbs
         }
 
-        // ro.oem_unlock_supported=1 means unlocking is possible (risk hint)
         val oemUnlock = getSystemProp("ro.oem_unlock_supported")
         if (oemUnlock == "1") {
             result.reasons.add("OEM_UNLOCK_SUPPORTED")
@@ -160,11 +135,8 @@ object KernelDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 5. kptr_restrict — kernel pointer leak restriction
-    // -----------------------------------------------------------------------
     private fun checkKptrRestrict(result: KernelCheckResult) {
-        // kptr_restrict=0 exposes kernel pointers (weakens ASLR, common on custom kernels)
+
         val kptr = readFile("/proc/sys/kernel/kptr_restrict")
         if (kptr.trim() == "0") {
             result.isCustomKernel = true
@@ -174,9 +146,6 @@ object KernelDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 6. Suspicious kernel modules loaded
-    // -----------------------------------------------------------------------
     private fun checkSuspiciousKernelModules(result: KernelCheckResult) {
         try {
             val modulesFile = File("/proc/modules")
@@ -193,15 +162,12 @@ object KernelDetector {
                 }
             }
         } catch (_: Exception) {
-            // /proc/modules may be restricted.
+
         }
     }
 
-    // -----------------------------------------------------------------------
-    // 7. Kernel build text / release extra version
-    // -----------------------------------------------------------------------
     private fun checkKernelBuildText(result: KernelCheckResult) {
-        // /proc/sys/kernel/version sometimes contains builder hostname / date / custom tags
+
         val kver = readFile("/proc/sys/kernel/version")
         if (kver.isNotEmpty()) {
             result.details["kernel_version_prop"] = kver.take(200)
@@ -218,9 +184,6 @@ object KernelDetector {
         }
     }
 
-    // -----------------------------------------------------------------------
-    // Helpers
-    // -----------------------------------------------------------------------
     private fun readFile(path: String): String {
         return try {
             File(path).bufferedReader().use { it.readText() }
