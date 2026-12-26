@@ -31,7 +31,11 @@ data class PaymentRiskAssessment(
     val installSourceSafe: Boolean = true,
     val isImeiBlocked: Boolean = false,
     val aiVerdict: String = "ALLOW",
-    val aiRiskAdjustment: Int = 0
+    val aiRiskAdjustment: Int = 0,
+    val isPlayIntegrityValid: Boolean = true,
+    val isApkIntegrityValid: Boolean = true,
+    val isCloned: Boolean = false,
+    val isNativeDebuggerDetected: Boolean = false
 )
 
 data class PaymentEvent(
@@ -56,7 +60,12 @@ data class PaymentEvent(
     val isHooked: Boolean = false,
     val isImeiBlocked: Boolean = false,
     val aiVerdict: String = "ALLOW",
-    val aiRiskAdjustment: Int = 0
+    val aiRiskAdjustment: Int = 0,
+    val isPlayIntegrityValid: Boolean = true,
+    val isApkIntegrityValid: Boolean = true,
+    val isCloned: Boolean = false,
+    val isNativeDebuggerDetected: Boolean = false,
+    val hmacSignature: String = ""
 )
 
 object SuspiciousPaymentTracker {
@@ -91,7 +100,9 @@ object SuspiciousPaymentTracker {
                 deviceFingerprint = buildDeviceFingerprint(context),
                 isRooted = true,
                 isImeiBlocked = true,
-                aiVerdict = "BLOCK"
+                aiVerdict = "BLOCK",
+                isPlayIntegrityValid = false,
+                isApkIntegrityValid = false
             )
         }
 
@@ -99,10 +110,17 @@ object SuspiciousPaymentTracker {
         val hookResult = HookAndModuleDetector.check(context)
         val sysResult = SystemIntegrityChecker.check(context)
         val integrityResult = PackageIntegrityChecker.check(context)
+        val apkIntegrityResult = ApkIntegrityChecker.verifyApkIntegrity(
+            context,
+            SecurityConfig.EXPECTED_SIGNATURE_SHA256
+        )
+        val cloneResult = CloneDetector.isCloned(context)
+        val nativeResult = NativeProtection.isNativeAvailable() && NativeProtection.isDebuggerDetectedNative()
 
         val assessment = buildAssessment(
             context, rootResult, hookResult, sysResult, integrityResult,
-            paymentAmount, paymentMode, appVersion, imei
+            paymentAmount, paymentMode, appVersion, imei,
+            apkIntegrityResult, cloneResult, nativeResult
         )
 
         recordDeviceSeen(context, assessment.deviceFingerprint)
@@ -139,7 +157,11 @@ object SuspiciousPaymentTracker {
              finalAssessment.isAntiAnalysisTriggered || finalAssessment.isHooked ||
              !finalAssessment.signatureValid || !finalAssessment.installSourceSafe ||
              finalAssessment.isEmulator || finalAssessment.isDebuggable ||
-             finalAssessment.aiVerdict == "BLOCK")) {
+             finalAssessment.aiVerdict == "BLOCK" ||
+             !finalAssessment.isPlayIntegrityValid ||
+             !finalAssessment.isApkIntegrityValid ||
+             finalAssessment.isCloned ||
+             finalAssessment.isNativeDebuggerDetected)) {
             finalAssessment.reasons.add("CRITICAL_COMPROMISE_BLOCKED")
 
             if (SecurityConfig.INFO_TXT_ENABLED && imei != null) {
@@ -178,7 +200,10 @@ object SuspiciousPaymentTracker {
         paymentAmount: Double,
         paymentMode: String,
         appVersion: String,
-        imei: String?
+        imei: String?,
+        apkIntegrityValid: Boolean,
+        isCloned: Boolean,
+        isNativeDebuggerDetected: Boolean
     ): PaymentRiskAssessment {
 
         val reasons = mutableListOf<String>()
@@ -195,11 +220,11 @@ object SuspiciousPaymentTracker {
         if (sysResult.isEmulator) { score += 30; reasons.addAll(sysResult.reasons) }
         if (sysResult.isDebuggable) { score += 20; reasons.addAll(sysResult.reasons) }
         if (sysResult.isAdbEnabled) { score += 15; reasons.add("ADB_ENABLED") }
+        if (sysResult.suspiciousProps.isNotEmpty()) { score += 20; reasons.addAll(sysResult.suspiciousProps) }
 
-        if (sysResult.suspiciousProps.isNotEmpty()) {
-            score += 20
-            reasons.addAll(sysResult.suspiciousProps)
-        }
+        if (!apkIntegrityValid) { score += 50; reasons.add("APK_INTEGRITY_INVALID") }
+        if (isCloned) { score += 40; reasons.add("APP_CLONED_OR_VIRTUALIZED") }
+        if (isNativeDebuggerDetected) { score += 45; reasons.add("NATIVE_DEBUGGER_DETECTED") }
 
         if (paymentAmount >= SecurityConfig.SUSPICIOUS_AMOUNT_THRESHOLD) {
             score += 15
@@ -242,7 +267,11 @@ object SuspiciousPaymentTracker {
             installSourceSafe = integrityResult.installSourceSafe,
             isImeiBlocked = false,
             aiVerdict = "ALLOW",
-            aiRiskAdjustment = 0
+            aiRiskAdjustment = 0,
+            isPlayIntegrityValid = true,
+            isApkIntegrityValid = apkIntegrityValid,
+            isCloned = isCloned,
+            isNativeDebuggerDetected = isNativeDebuggerDetected
         )
     }
 
@@ -254,7 +283,7 @@ object SuspiciousPaymentTracker {
         appVersion: String,
         imei: String?
     ): Map<String, Any>? {
-        if (!SecurityConfig.AI_API_ENABLED) return null
+        if (!SecurityConfig.PLAY_INTEGRITY_ENABLED) return null
 
         executor.execute {
             try {
@@ -272,9 +301,48 @@ object SuspiciousPaymentTracker {
 
                 if (encryptedRequest.isNullOrEmpty()) return null
 
-                return mapOf("action" to "ALLOW", "riskAdjustment" to 0, "message" to "AI_API_NOT_CONFIGURED")
+                val payload = encryptedRequest
+                val deviceFp = assessment.deviceFingerprint
+                val hmacSig = RequestSigner.signPayload(payload, deviceFp)
+
+                val json = """{
+                    "encryptedPayload":"$payload",
+                    "hmacSignature":"$hmacSig",
+                    "deviceFingerprint":"$deviceFp"
+                }"""
+
+                storeEventLocally(context, PaymentEvent(
+                    eventId = UUID.randomUUID().toString(),
+                    timestamp = Calendar.getInstance().iso8601(),
+                    deviceFingerprint = assessment.deviceFingerprint,
+                    riskScore = assessment.riskScore,
+                    isSuspicious = assessment.isSuspicious,
+                    reasons = assessment.reasons,
+                    paymentAmount = paymentAmount,
+                    paymentMode = paymentMode,
+                    appVersion = appVersion,
+                    ip = getLocalIp(context),
+                    isRooted = assessment.isRooted,
+                    isZygiskDetected = assessment.isZygiskDetected,
+                    zygiskFork = assessment.zygiskFork,
+                    isCustomKernel = assessment.isCustomKernel,
+                    kernelType = assessment.kernelType,
+                    isRootManagerDetected = assessment.isRootManagerDetected,
+                    rootManagerName = assessment.rootManagerName,
+                    isAntiAnalysisTriggered = assessment.isAntiAnalysisTriggered,
+                    isHooked = assessment.isHooked,
+                    isImeiBlocked = assessment.isImeiBlocked,
+                    aiVerdict = assessment.aiVerdict,
+                    aiRiskAdjustment = assessment.aiRiskAdjustment,
+                    isPlayIntegrityValid = assessment.isPlayIntegrityValid,
+                    isApkIntegrityValid = assessment.isApkIntegrityValid,
+                    isCloned = assessment.isCloned,
+                    isNativeDebuggerDetected = assessment.isNativeDebuggerDetected,
+                    hmacSignature = hmacSig
+                ))
+
             } catch (_: Exception) {
-                return null
+                // Silent failure
             }
         }
 
@@ -291,6 +359,20 @@ object SuspiciousPaymentTracker {
     ) {
         executor.execute {
             try {
+                val payload = AISecurityClient.buildEncryptedRequest(
+                    context = context,
+                    deviceFingerprint = assessment.deviceFingerprint,
+                    riskScore = assessment.riskScore,
+                    reasons = assessment.reasons,
+                    paymentAmount = paymentAmount,
+                    isRooted = assessment.isRooted,
+                    isCustomKernel = assessment.isCustomKernel,
+                    isRootManagerDetected = assessment.isRootManagerDetected,
+                    isHooked = assessment.isHooked
+                ) ?: ""
+
+                val hmacSig = RequestSigner.signPayload(payload, assessment.deviceFingerprint)
+
                 val event = PaymentEvent(
                     eventId = UUID.randomUUID().toString(),
                     timestamp = Calendar.getInstance().iso8601(),
@@ -313,14 +395,19 @@ object SuspiciousPaymentTracker {
                     isHooked = assessment.isHooked,
                     isImeiBlocked = assessment.isImeiBlocked,
                     aiVerdict = assessment.aiVerdict,
-                    aiRiskAdjustment = assessment.aiRiskAdjustment
+                    aiRiskAdjustment = assessment.aiRiskAdjustment,
+                    isPlayIntegrityValid = assessment.isPlayIntegrityValid,
+                    isApkIntegrityValid = assessment.isApkIntegrityValid,
+                    isCloned = assessment.isCloned,
+                    isNativeDebuggerDetected = assessment.isNativeDebuggerDetected,
+                    hmacSignature = hmacSig
                 )
+
                 val json = toJson(event)
-                val bytes = json.toByteArray()
-
                 storeEventLocally(context, event)
-            } catch (_: Exception) {
 
+            } catch (_: Exception) {
+                // Silent failure
             }
         }
     }
@@ -358,9 +445,7 @@ object SuspiciousPaymentTracker {
     fun buildDeviceFingerprint(context: Context): String {
         val parts = mutableListOf<String>()
 
-        try {
-            parts.add(Build.SERIAL)
-        } catch (_: Exception) {}
+        try { parts.add(Build.SERIAL) } catch (_: Exception) {}
         try {
             parts.add(Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID))
         } catch (_: Exception) {}
@@ -425,13 +510,18 @@ object SuspiciousPaymentTracker {
             "isHooked":${event.isHooked},
             "isImeiBlocked":${event.isImeiBlocked},
             "aiVerdict":"${event.aiVerdict}",
-            "aiRiskAdjustment":${event.aiRiskAdjustment}
+            "aiRiskAdjustment":${event.aiRiskAdjustment},
+            "isPlayIntegrityValid":${event.isPlayIntegrityValid},
+            "isApkIntegrityValid":${event.isApkIntegrityValid},
+            "isCloned":${event.isCloned},
+            "isNativeDebuggerDetected":${event.isNativeDebuggerDetected},
+            "hmacSignature":"${event.hmacSignature}"
         }""".trimIndent()
     }
 
     private fun Calendar.iso8601(): String {
-        val df = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
-        df.timeZone = TimeZone.getTimeZone("UTC")
+        val df = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+        df.timeZone = java.util.TimeZone.getTimeZone("UTC")
         return df.format(this.time)
     }
 

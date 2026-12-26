@@ -3,7 +3,7 @@ package com.appsecurity.shield
 object SecurityConfig {
 
     const val SUPER_STRICT_MODE = true
-    const val SUSPICIOUS_THRESHOLD = 40
+    const val SUSPICIOUS_THRESHOLD = 30
     const val SUSPICIOUS_AMOUNT_THRESHOLD = 10_000.0
     const val ADMIN_REPORT_ENDPOINT = "https://soc.your-app.example.com/v1/security/event"
     const val EXPECTED_SIGNATURE_SHA256 = "REPLACE_WITH_YOUR_RELEASE_CERT_SHA256"
@@ -309,14 +309,15 @@ object SecurityConfig {
         "hidemyapplist", "hma_oss", "playintegrity"
     )
 
-    const val AI_API_ENABLED = true
-    const val AI_API_TIMEOUT_MS = 10_000
-    const val AI_API_MAX_RETRIES = 3
-    const val AI_API_XOR_KEY = 0x5A
+    const val CERT_PINNING_ENABLED = true
+    const val SOC_ENDPOINT_PIN_SHA256 = "REPLACE_WITH_SOC_CERT_SHA256"
+    const val AI_ENDPOINT_PIN_SHA256 = "REPLACE_WITH_AI_CERT_SHA256"
+    const val PLAY_INTEGRITY_ENABLED = true
 
+    const val PLAY_INTEGRITY_API_KEY = "REPLACE_WITH_PLAY_INTEGRITY_API_KEY"
     const val IMEI_BLOCKLIST_ENABLED = true
-    const val AUTO_UNBLOCK_ON_CLEAN = true
     const val BLOCKLIST_RETENTION_DAYS = 90
+    const val AUTO_UNBLOCK_ON_CLEAN = false
 
     const val INFO_TXT_ENABLED = true
 }

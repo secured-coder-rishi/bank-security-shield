@@ -8,7 +8,6 @@ object SecurityShieldManager {
 
     fun init(context: Context) {
         if (initialized) return
-
         ImeiBlocklistManager.init(context)
         initialized = true
     }
@@ -19,6 +18,13 @@ object SecurityShieldManager {
         val sysResult = SystemIntegrityChecker.check(context)
         val integrityResult = PackageIntegrityChecker.check(context)
 
+        val apkIntegrityValid = ApkIntegrityChecker.verifyApkIntegrity(
+            context,
+            SecurityConfig.EXPECTED_SIGNATURE_SHA256
+        )
+        val isCloned = CloneDetector.isCloned(context)
+        val nativeDebugger = NativeProtection.isNativeAvailable() && NativeProtection.isDebuggerDetectedNative()
+
         return rootResult.isRooted ||
             rootResult.isZygiskDetected ||
             rootResult.isCustomKernel ||
@@ -28,12 +34,14 @@ object SecurityShieldManager {
             !integrityResult.signatureValid ||
             !integrityResult.installSourceSafe ||
             sysResult.isEmulator ||
-            sysResult.isDebuggable
+            sysResult.isDebuggable ||
+            !apkIntegrityValid ||
+            isCloned ||
+            nativeDebugger
     }
 
     fun blockIfCompromised(context: Context): Boolean {
         if (isCompromised(context)) {
-
             return true
         }
         return false

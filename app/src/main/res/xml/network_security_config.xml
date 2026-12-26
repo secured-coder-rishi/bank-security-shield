@@ -1,0 +1,12 @@
+network_security_config.xml
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">soc.your-app.example.com</domain>
+        <domain includeSubdomains="true">ai.your-bank.com</domain>
+        <pin-set expiration="2027-12-26">
+            <pin sha256="REPLACE_WITH_SOC_CERT_BASE64_SHA256"/>
+            <pin sha256="REPLACE_WITH_AI_CERT_BASE64_SHA256"/>
+        </pin-set>
+    </domain-config>
+</network-security-config>
