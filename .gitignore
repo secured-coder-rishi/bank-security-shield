@@ -1,0 +1,15 @@
+# Android
+*.apk
+*.apks
+*.aab
+*.dex
+/build/
+/.idea/
+/.gradle/
+*.iml
+/local.properties
+*.keystore
+*.jks
+# OS
+.DS_Store
+Thumbs.db
