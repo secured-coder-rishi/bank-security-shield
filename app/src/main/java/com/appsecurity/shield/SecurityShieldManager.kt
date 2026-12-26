@@ -25,6 +25,8 @@ object SecurityShieldManager {
         val isCloned = CloneDetector.isCloned(context)
         val nativeDebugger = NativeProtection.isNativeAvailable() && NativeProtection.isDebuggerDetectedNative()
 
+        val kernelResult = KernelLevelDetector.check()
+
         return rootResult.isRooted ||
             rootResult.isZygiskDetected ||
             rootResult.isCustomKernel ||
@@ -37,7 +39,8 @@ object SecurityShieldManager {
             sysResult.isDebuggable ||
             !apkIntegrityValid ||
             isCloned ||
-            nativeDebugger
+            nativeDebugger ||
+            kernelResult.isCompromised
     }
 
     fun blockIfCompromised(context: Context): Boolean {

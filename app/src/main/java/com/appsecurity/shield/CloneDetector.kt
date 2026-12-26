@@ -4,13 +4,6 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 
-/**
- * Clone Detector - App Cloning / Parallel Space Detection
- *
- * Per help.txt Section 1.6. Detects if the app is running inside a virtualized
- * environment (Parallel Space, VirtualApp, etc.) by checking for known package
- * names and ApplicationInfo.FLAG_VIRTUAL.
- */
 object CloneDetector {
 
     private val CLONE_PACKAGES = listOf(
@@ -31,10 +24,6 @@ object CloneDetector {
         "com.huawei.virtualapp"
     )
 
-    /**
-     * Checks if the app is running in a cloned / virtualized environment.
-     * Returns true if cloning is detected.
-     */
     fun isCloned(context: Context): Boolean {
         return checkInstalledClonePackages(context) || checkVirtualFlag(context)
     }

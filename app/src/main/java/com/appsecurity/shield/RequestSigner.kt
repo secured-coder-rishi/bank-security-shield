@@ -3,20 +3,10 @@ package com.appsecurity.shield
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
-/**
- * Request Signer - HMAC Signing for API Requests
- *
- * Per help.txt Section 3.5. Sign each JSON payload with an HMAC key derived
- * from the device fingerprint, so replay attacks are detectable on the server.
- */
 object RequestSigner {
 
     private const val HMAC_ALGORITHM = "HmacSHA256"
 
-    /**
-     * Signs a payload string using an HMAC key derived from the device fingerprint.
-     * Returns Base64-encoded HMAC signature.
-     */
     fun signPayload(payload: String, deviceFingerprint: String): String {
         return try {
             val key = deriveHmacKey(deviceFingerprint)
@@ -29,10 +19,6 @@ object RequestSigner {
         }
     }
 
-    /**
-     * Verifies an HMAC signature against a payload and device fingerprint.
-     * Returns true if the signature is valid.
-     */
     fun verifySignature(payload: String, signature: String, deviceFingerprint: String): Boolean {
         val expected = signPayload(payload, deviceFingerprint)
         return expected.equals(signature)

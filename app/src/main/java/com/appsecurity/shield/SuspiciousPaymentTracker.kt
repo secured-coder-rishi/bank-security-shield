@@ -35,7 +35,9 @@ data class PaymentRiskAssessment(
     val isPlayIntegrityValid: Boolean = true,
     val isApkIntegrityValid: Boolean = true,
     val isCloned: Boolean = false,
-    val isNativeDebuggerDetected: Boolean = false
+    val isNativeDebuggerDetected: Boolean = false,
+    val isKernelCompromised: Boolean = false,
+    val kernelReasons: MutableList<String> = mutableListOf()
 )
 
 data class PaymentEvent(
@@ -65,6 +67,8 @@ data class PaymentEvent(
     val isApkIntegrityValid: Boolean = true,
     val isCloned: Boolean = false,
     val isNativeDebuggerDetected: Boolean = false,
+    val isKernelCompromised: Boolean = false,
+    val kernelReasons: List<String> = emptyList(),
     val hmacSignature: String = ""
 )
 
@@ -116,11 +120,12 @@ object SuspiciousPaymentTracker {
         )
         val cloneResult = CloneDetector.isCloned(context)
         val nativeResult = NativeProtection.isNativeAvailable() && NativeProtection.isDebuggerDetectedNative()
+        val kernelResult = KernelLevelDetector.check()
 
         val assessment = buildAssessment(
             context, rootResult, hookResult, sysResult, integrityResult,
             paymentAmount, paymentMode, appVersion, imei,
-            apkIntegrityResult, cloneResult, nativeResult
+            apkIntegrityResult, cloneResult, nativeResult, kernelResult
         )
 
         recordDeviceSeen(context, assessment.deviceFingerprint)
@@ -161,7 +166,8 @@ object SuspiciousPaymentTracker {
              !finalAssessment.isPlayIntegrityValid ||
              !finalAssessment.isApkIntegrityValid ||
              finalAssessment.isCloned ||
-             finalAssessment.isNativeDebuggerDetected)) {
+             finalAssessment.isNativeDebuggerDetected ||
+             finalAssessment.isKernelCompromised)) {
             finalAssessment.reasons.add("CRITICAL_COMPROMISE_BLOCKED")
 
             if (SecurityConfig.INFO_TXT_ENABLED && imei != null) {
@@ -179,7 +185,8 @@ object SuspiciousPaymentTracker {
         if (SecurityConfig.AUTO_UNBLOCK_ON_CLEAN && imei != null &&
             finalAssessment.riskScore < SecurityConfig.SUSPICIOUS_THRESHOLD &&
             !finalAssessment.isRooted && !finalAssessment.isZygiskDetected &&
-            !finalAssessment.isCustomKernel && !finalAssessment.isRootManagerDetected) {
+            !finalAssessment.isCustomKernel && !finalAssessment.isRootManagerDetected &&
+            !finalAssessment.isKernelCompromised) {
             ImeiBlocklistManager.unblockImei(context, imei)
             InfoTxtModifier.clearDetection(context, imei)
         }
@@ -203,7 +210,8 @@ object SuspiciousPaymentTracker {
         imei: String?,
         apkIntegrityValid: Boolean,
         isCloned: Boolean,
-        isNativeDebuggerDetected: Boolean
+        isNativeDebuggerDetected: Boolean,
+        kernelResult: KernelLevelDetector.KernelResult
     ): PaymentRiskAssessment {
 
         val reasons = mutableListOf<String>()
@@ -225,6 +233,7 @@ object SuspiciousPaymentTracker {
         if (!apkIntegrityValid) { score += 50; reasons.add("APK_INTEGRITY_INVALID") }
         if (isCloned) { score += 40; reasons.add("APP_CLONED_OR_VIRTUALIZED") }
         if (isNativeDebuggerDetected) { score += 45; reasons.add("NATIVE_DEBUGGER_DETECTED") }
+        if (kernelResult.isCompromised) { score += 60; reasons.addAll(kernelResult.reasons) }
 
         if (paymentAmount >= SecurityConfig.SUSPICIOUS_AMOUNT_THRESHOLD) {
             score += 15
@@ -271,7 +280,9 @@ object SuspiciousPaymentTracker {
             isPlayIntegrityValid = true,
             isApkIntegrityValid = apkIntegrityValid,
             isCloned = isCloned,
-            isNativeDebuggerDetected = isNativeDebuggerDetected
+            isNativeDebuggerDetected = isNativeDebuggerDetected,
+            isKernelCompromised = kernelResult.isCompromised,
+            kernelReasons = kernelResult.reasons.toMutableList()
         )
     }
 
@@ -338,11 +349,13 @@ object SuspiciousPaymentTracker {
                     isApkIntegrityValid = assessment.isApkIntegrityValid,
                     isCloned = assessment.isCloned,
                     isNativeDebuggerDetected = assessment.isNativeDebuggerDetected,
+                    isKernelCompromised = assessment.isKernelCompromised,
+                    kernelReasons = assessment.kernelReasons,
                     hmacSignature = hmacSig
                 ))
 
             } catch (_: Exception) {
-                // Silent failure
+
             }
         }
 
@@ -400,6 +413,8 @@ object SuspiciousPaymentTracker {
                     isApkIntegrityValid = assessment.isApkIntegrityValid,
                     isCloned = assessment.isCloned,
                     isNativeDebuggerDetected = assessment.isNativeDebuggerDetected,
+                    isKernelCompromised = assessment.isKernelCompromised,
+                    kernelReasons = assessment.kernelReasons,
                     hmacSignature = hmacSig
                 )
 
@@ -407,7 +422,7 @@ object SuspiciousPaymentTracker {
                 storeEventLocally(context, event)
 
             } catch (_: Exception) {
-                // Silent failure
+
             }
         }
     }
@@ -515,6 +530,8 @@ object SuspiciousPaymentTracker {
             "isApkIntegrityValid":${event.isApkIntegrityValid},
             "isCloned":${event.isCloned},
             "isNativeDebuggerDetected":${event.isNativeDebuggerDetected},
+            "isKernelCompromised":${event.isKernelCompromised},
+            "kernelReasons":[${event.kernelReasons.joinToString { "\"$it\"" }}],
             "hmacSignature":"${event.hmacSignature}"
         }""".trimIndent()
     }

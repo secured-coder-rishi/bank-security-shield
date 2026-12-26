@@ -1,7 +1,3 @@
-// jni/securityshield.c
-// Native anti-debug and root detection via JNI
-// Compile with Android NDK
-
 #include <jni.h>
 #include <android/log.h>
 #include <stdio.h>
@@ -15,7 +11,6 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "SecurityShield", __VA_ARGS__)
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "SecurityShield", __VA_ARGS__)
 
-// Anti-debug: ptrace(PTRACE_TRACEME, 0, 1, 0) returns -1 if debugger already attached
 static jboolean nativeIsDebuggerDetected(JNIEnv* env, jobject thiz) {
     if (ptrace(PTRACE_TRACEME, 0, 1, 0) == -1) {
         return JNI_TRUE;
@@ -24,7 +19,6 @@ static jboolean nativeIsDebuggerDetected(JNIEnv* env, jobject thiz) {
     return JNI_FALSE;
 }
 
-// Native root check: scan /proc for root-related processes and check su binary
 static jboolean nativeIsRooted(JNIEnv* env, jobject thiz) {
     const char* su_paths[] = {
         "/system/bin/su", "/system/xbin/su", "/sbin/su",
@@ -40,7 +34,6 @@ static jboolean nativeIsRooted(JNIEnv* env, jobject thiz) {
     return JNI_FALSE;
 }
 
-// Native Zygisk detection: check /proc/self/maps for injected libraries
 static jboolean nativeIsZygisk(JNIEnv* env, jobject thiz) {
     FILE* maps = fopen("/proc/self/maps", "r");
     if (!maps) return JNI_FALSE;

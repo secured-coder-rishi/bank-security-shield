@@ -5,14 +5,6 @@ import android.os.Handler
 import android.os.Looper
 import java.security.MessageDigest
 
-/**
- * Play Integrity API Checker - Server-Side Attestation
- *
- * MANDATORY per help.txt Section 1.1.
- * Client-side checks alone can never guarantee 100% protection on rooted devices.
- * This class structures the Play Integrity API integration. The actual token
- * must be sent to YOUR backend for verification against Google's public key.
- */
 object PlayIntegrityChecker {
 
     private var nonce: String? = null
@@ -34,10 +26,6 @@ object PlayIntegrityChecker {
 
     fun getIntegrityToken(): String? = integrityToken
 
-    /**
-     * Returns true if an integrity token has been obtained (not yet verified).
-     * Verification must happen on YOUR backend.
-     */
     fun hasToken(): Boolean = integrityToken != null && integrityToken.isNotEmpty()
 
     fun clearToken() {
