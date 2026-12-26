@@ -7,14 +7,14 @@ import java.io.File
 import java.io.InputStreamReader
 
 /**
- * Layer 1: ROOT DETECTION (Fully Strict).
+ * Layer 1: ROOT DETECTION (Fully Strict — Latest Root Tricks).
  *
- * Detects rooted devices, ALL root manager forks (Magisk/Delta/Kitsune/Tanuki/Alpha,
- * KernelSU/Next/SukiSU/RKSU, APatch, DirtyFrag/GhostLock), ALL Zygisk forks,
- * root-cloaking apps, DenyList, Shamiko, HMA-OSS, SUSFS kernel patches,
- * custom kernels, and common root-hiding modules.
+ * Detects rooted devices, ALL root manager forks, ALL Zygisk forks,
+ * custom kernels, SUSFS kernel patches, Riru, DirtyFrag/GhostLock,
+ * root-cloaking apps, DenyList, Shamiko, HMA-OSS, and common root-hiding
+ * modules. Also integrates anti-analysis detection.
  *
- * Returns a structured RootCheckResult.
+ * Returns a structured RootCheckResult with every detection vector.
  */
 data class RootCheckResult(
     val isRooted: Boolean = false,
@@ -24,6 +24,8 @@ data class RootCheckResult(
     val kernelType: String = "",
     val isRootManagerDetected: Boolean = false,
     val rootManagerName: String = "",
+    val isAntiAnalysisTriggered: Boolean = false,
+    val antiAnalysisReasons: MutableList<String> = mutableListOf(),
     val reasons: MutableList<String> = mutableListOf(),
     val details: MutableMap<String, String> = mutableMapOf()
 )
@@ -51,10 +53,16 @@ object RootDetector {
         // 6. Custom kernel detection (KernelSU, APatch, SukiSU, Kitsune, Tanuki, etc.).
         checkCustomKernel(result)
 
-        // 7. Root manager fork detection (all root manager APKs / processes / paths).
+        // 7. Root manager forks (KernelSU, APatch, Kitsune, Tanuki, etc.).
         checkRootManagerForks(context, result)
 
-        // 8. Runtime.exec based checks (which su, mount, etc.).
+        // 8. Latest root tricks: DirtyFrag, GhostLock, Riru, SUSFS.
+        checkLatestRootTricks(result)
+
+        // 9. Anti-analysis detection (debugger, Frida, Xposed, emulator).
+        checkAntiAnalysis(context, result)
+
+        // 10. Runtime.exec based checks (which su, mount, etc.).
         checkRuntimeCommands(result)
 
         return result
@@ -246,7 +254,100 @@ object RootDetector {
     }
 
     // -----------------------------------------------------------------------
-    // 8. Runtime commands
+    // 8. Latest root tricks: DirtyFrag, GhostLock, Riru, SUSFS, etc.
+    // -----------------------------------------------------------------------
+    private fun checkLatestRootTricks(result: RootCheckResult) {
+        // DirtyFrag / GhostLock - bootloader unlock session root
+        val dirtyFragPaths = listOf(
+            "/data/local/tmp/dirtyfrag",
+            "/data/local/tmp/ghostlock",
+            "/data/adb/modules/dirtyfrag",
+            "/data/adb/modules/ghostlock",
+            "/system/bin/dirtyfrag",
+            "/system/bin/ghostlock"
+        )
+        for (p in dirtyFragPaths) {
+            if (File(p).exists()) {
+                result.isRooted = true
+                result.reasons.add("LATEST_ROOT_TRICK:$p")
+                result.details["latest_root_path"] = p
+                return
+            }
+        }
+
+        // Riru (legacy Xposed framework, still used with LSPosed)
+        val riruPaths = listOf(
+            "/data/adb/modules/riru",
+            "/data/adb/riru",
+            "/system/lib/libriru.so",
+            "/system/lib64/libriru.so",
+            "/data/misc/riru"
+        )
+        for (p in riruPaths) {
+            if (File(p).exists()) {
+                result.isRooted = true
+                result.reasons.add("RIRU_FOUND:$p")
+                result.details["riru_path"] = p
+                return
+            }
+        }
+
+        // SUSFS kernel patches
+        val susfsPaths = listOf(
+            "/data/adb/modules/susfs4ksu",
+            "/data/adb/modules/susfs",
+            "/data/adb/modules/ksu_susfs",
+            "/system/lib/modules/susfs.ko",
+            "/vendor/lib/modules/susfs.ko",
+            "/data/adb/modules/susfs_metamodule"
+        )
+        for (p in susfsPaths) {
+            if (File(p).exists()) {
+                result.isRooted = true
+                result.reasons.add("SUSFS_PATCH:$p")
+                result.details["susfs_path"] = p
+                result.details["susfs_note"] = "kernel-level root hiding patch"
+                return
+            }
+        }
+
+        // KernelSU Next / SukiSU Ultra specific paths
+        val ksuNextPaths = listOf(
+            "/data/adb/modules/kernelsunext",
+            "/data/adb/modules/sukisu_ultra",
+            "/data/adb/modules/rksu",
+            "/data/adb/modules/sukisu"
+        )
+        for (p in ksuNextPaths) {
+            if (File(p).exists()) {
+                result.isRooted = true
+                result.reasons.add("KERNELSU_FORK:$p")
+                result.details["ksu_fork_path"] = p
+                return
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 9. Anti-analysis detection
+    // -----------------------------------------------------------------------
+    private fun checkAntiAnalysis(context: Context, result: RootCheckResult) {
+        val aaResult = AntiAnalysisDetector.check(context)
+        if (aaResult.isDebuggerAttached ||
+            aaResult.isFridaDetected ||
+            aaResult.isXposedDetected ||
+            aaResult.isEmulator ||
+            aaResult.isDebugBuild) {
+            result.isAntiAnalysisTriggered = true
+            result.isRooted = true // Anti-analysis triggered = treat as compromised
+            result.antiAnalysisReasons.addAll(aaResult.reasons)
+            result.reasons.addAll(aaResult.reasons.map { "ANTI_ANALYSIS:$it" })
+            result.details.putAll(aaResult.details)
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 10. Runtime commands
     // -----------------------------------------------------------------------
     private fun checkRuntimeCommands(result: RootCheckResult) {
         val commands = listOf(
@@ -284,7 +385,8 @@ object RootDetector {
                 for (pkg in SecurityConfig.ROOT_PACKAGE_NAMES +
                         SecurityConfig.FRIDA_PACKAGES +
                         SecurityConfig.XPosed_LSPosed_PACKAGES +
-                        SecurityConfig.ROOT_MANAGER_PROCESS_NAMES) {
+                        SecurityConfig.ROOT_MANAGER_PROCESS_NAMES +
+                        SecurityConfig.ANALYSIS_TOOL_PROCESSES) {
                     if (lower.contains(pkg.lowercase())) {
                         result.isRooted = true
                         result.reasons.add("ROOT_PROCESS_RUNNING:$pkg (pid=${pidDir.name})")

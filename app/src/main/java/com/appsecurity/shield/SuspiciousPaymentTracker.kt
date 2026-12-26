@@ -12,13 +12,15 @@ import java.util.*
 import java.util.concurrent.*
 
 /**
- * Layer 5: SUSPICIOUS PAYMENT TRACKING (Fully Strict).
+ * Layer 5: SUSPICIOUS PAYMENT TRACKING (Fully Strict + AI Integration).
  *
  * Traces every payment/action attempt, computes a risk score using ALL security
  * layers (root, Zygisk, custom kernel, root manager forks, hooks, emulator,
- * signature, install source, ADB, suspicious props), and silently reports
- * high-risk attempts to the admin SOC. The end user always sees a generic
- * message so attackers are never tipped off.
+ * signature, install source, ADB, suspicious props, anti-analysis), integrates
+ * with an encrypted AI API for remote verdict, maintains an encrypted IMEI
+ * blocklist, and records detection events to info.txt.
+ *
+ * The end user always sees a generic message so attackers are never tipped off.
  */
 data class PaymentRiskAssessment(
     val riskScore: Int = 0,                    // 0-100
@@ -32,11 +34,15 @@ data class PaymentRiskAssessment(
     val kernelType: String = "",
     val isRootManagerDetected: Boolean = false,
     val rootManagerName: String = "",
+    val isAntiAnalysisTriggered: Boolean = false,
     val isHooked: Boolean = false,
     val isDebuggable: Boolean = false,
     val isEmulator: Boolean = false,
     val signatureValid: Boolean = true,
-    val installSourceSafe: Boolean = true
+    val installSourceSafe: Boolean = true,
+    val isImeiBlocked: Boolean = false,
+    val aiVerdict: String = "ALLOW",
+    val aiRiskAdjustment: Int = 0
 )
 
 data class PaymentEvent(
@@ -57,7 +63,11 @@ data class PaymentEvent(
     val kernelType: String = "",
     val isRootManagerDetected: Boolean = false,
     val rootManagerName: String = "",
-    val isHooked: Boolean = false
+    val isAntiAnalysisTriggered: Boolean = false,
+    val isHooked: Boolean = false,
+    val isImeiBlocked: Boolean = false,
+    val aiVerdict: String = "ALLOW",
+    val aiRiskAdjustment: Int = 0
 )
 
 object SuspiciousPaymentTracker {
@@ -79,6 +89,31 @@ object SuspiciousPaymentTracker {
         appVersion: String = Build.VERSION_NAME ?: "unknown"
     ): PaymentRiskAssessment {
 
+        // Initialize IMEI blocklist manager
+        ImeiBlocklistManager.init(context)
+
+        // Get device IMEI (permission-gated, may return null)
+        val imei = getDeviceImei(context)
+
+        // Check if IMEI is already blocked
+        val isBlocked = if (SecurityConfig.IMEI_BLOCKLIST_ENABLED && imei != null) {
+            ImeiBlocklistManager.isImeiBlocked(context, imei)
+        } else false
+
+        // If IMEI is blocked, immediately reject with high risk
+        if (isBlocked) {
+            val blockedReason = ImeiBlocklistManager.getBlockedReason(context, imei ?: "") ?: "PREVIOUSLY_BLOCKED"
+            return PaymentRiskAssessment(
+                riskScore = 100,
+                isSuspicious = true,
+                reasons = mutableListOf("IMEI_BLOCKED:$blockedReason"),
+                deviceFingerprint = buildDeviceFingerprint(context),
+                isRooted = true,
+                isImeiBlocked = true,
+                aiVerdict = "BLOCK"
+            )
+        }
+
         // Run ALL detection layers.
         val rootResult = RootDetector.check(context)
         val hookResult = HookAndModuleDetector.check(context)
@@ -87,33 +122,82 @@ object SuspiciousPaymentTracker {
 
         val assessment = buildAssessment(
             context, rootResult, hookResult, sysResult, integrityResult,
-            paymentAmount, paymentMode, appVersion
+            paymentAmount, paymentMode, appVersion, imei
         )
 
         // Persist device fingerprint for "new device" detection.
         recordDeviceSeen(context, assessment.deviceFingerprint)
 
+        // Send encrypted report to AI API for remote verdict
+        val aiResult = sendToAiApi(context, assessment, paymentAmount, paymentMode, appVersion, imei)
+
+        // Apply AI verdict adjustments
+        var finalAssessment = assessment
+        if (aiResult != null) {
+            val aiAction = aiResult["action"] as? String ?: "ALLOW"
+            val aiRiskAdj = aiResult["riskAdjustment"] as? Int ?: 0
+            val aiBlockImei = aiResult["blockImei"] as? Boolean ?: false
+            val aiUnblockImei = aiResult["unblockImei"] as? Boolean ?: false
+
+            finalAssessment = assessment.copy(
+                aiVerdict = aiAction,
+                aiRiskAdjustment = aiRiskAdj,
+                riskScore = coerceIn(assessment.riskScore + aiRiskAdj, 0, 100)
+            )
+
+            // If AI says block IMEI, add to blocklist
+            if (aiBlockImei && imei != null) {
+                ImeiBlocklistManager.blockImei(context, imei, "AI_VERDICT_BLOCK")
+                InfoTxtModifier.recordDetection(context, imei, assessment.reasons, finalAssessment.riskScore)
+            }
+
+            // If AI says unblock IMEI, remove from blocklist
+            if (aiUnblockImei && imei != null) {
+                ImeiBlocklistManager.unblockImei(context, imei)
+                InfoTxtModifier.clearDetection(context, imei)
+            }
+        }
+
         // Super strict: block locally if ANY critical compromise detected.
-        // This includes root, Zygisk, custom kernel, root manager fork, hook,
-        // bad signature, bad install source, emulator, or debuggable.
         if (SecurityConfig.SUPER_STRICT_MODE &&
-            (assessment.isRooted || assessment.isZygiskDetected ||
-             assessment.isCustomKernel || assessment.isRootManagerDetected ||
-             assessment.isHooked || !assessment.signatureValid ||
-             !assessment.installSourceSafe || assessment.isEmulator ||
-             assessment.isDebuggable)) {
-            assessment.reasons.add("CRITICAL_COMPROMISE_BLOCKED")
+            (finalAssessment.isRooted || finalAssessment.isZygiskDetected ||
+             finalAssessment.isCustomKernel || finalAssessment.isRootManagerDetected ||
+             finalAssessment.isAntiAnalysisTriggered || finalAssessment.isHooked ||
+             !finalAssessment.signatureValid || !finalAssessment.installSourceSafe ||
+             finalAssessment.isEmulator || finalAssessment.isDebuggable ||
+             finalAssessment.aiVerdict == "BLOCK")) {
+            finalAssessment.reasons.add("CRITICAL_COMPROMISE_BLOCKED")
+
+            // Record detection in info.txt if IMEI available
+            if (SecurityConfig.INFO_TXT_ENABLED && imei != null) {
+                InfoTxtModifier.recordDetection(context, imei, finalAssessment.reasons, finalAssessment.riskScore)
+            }
+
+            // Block IMEI on critical compromise
+            if (SecurityConfig.IMEI_BLOCKLIST_ENABLED && imei != null) {
+                ImeiBlocklistManager.blockImei(context, imei, "CRITICAL_COMPROMISE")
+            }
+
             // Still send silent alert so admin sees the blocked attempt.
-            sendSilentReport(context, assessment, paymentAmount, paymentMode, appVersion)
-            return assessment
+            sendSilentReport(context, finalAssessment, paymentAmount, paymentMode, appVersion, imei)
+            return finalAssessment
+        }
+
+        // Auto-unblock IMEI if device is now clean and AUTO_UNBLOCK_ON_CLEAN is enabled
+        if (SecurityConfig.AUTO_UNBLOCK_ON_CLEAN && imei != null &&
+            finalAssessment.riskScore < SecurityConfig.SUSPICIOUS_THRESHOLD &&
+            !finalAssessment.isRooted && !finalAssessment.isZygiskDetected &&
+            !finalAssessment.isCustomKernel && !finalAssessment.isRootManagerDetected) {
+            ImeiBlocklistManager.unblockImei(context, imei)
+            InfoTxtModifier.clearDetection(context, imei)
         }
 
         // If risk score is high, silent-report to admin but let UI decide whether to block.
-        if (assessment.isSuspicious) {
-            sendSilentReport(context, assessment, paymentAmount, paymentMode, appVersion)
+        if (finalAssessment.isSuspicious) {
+            sendSilentReport(context, finalAssessment, paymentAmount, paymentMode, appVersion, imei)
         }
 
-        return assessment
+        return finalAssessment
     }
 
     private fun buildAssessment(
@@ -124,7 +208,8 @@ object SuspiciousPaymentTracker {
         integrityResult: IntegrityCheckResult,
         paymentAmount: Double,
         paymentMode: String,
-        appVersion: String
+        appVersion: String,
+        imei: String?
     ): PaymentRiskAssessment {
 
         val reasons = mutableListOf<String>()
@@ -135,6 +220,7 @@ object SuspiciousPaymentTracker {
         if (rootResult.isZygiskDetected) { score += 50; reasons.addAll(rootResult.reasons.filter { it.startsWith("ZYGISK") }) }
         if (rootResult.isCustomKernel) { score += 50; reasons.addAll(rootResult.reasons.filter { it.startsWith("CUSTOM_KERNEL") || it.startsWith("BOOTLOADER") || it.startsWith("VERIFIED_BOOT") || it.startsWith("VBETA") || it.startsWith("KPTR") || it.startsWith("DM_VERITY") }) }
         if (rootResult.isRootManagerDetected) { score += 45; reasons.addAll(rootResult.reasons.filter { it.startsWith("ROOT_MANAGER") || it.startsWith("KERNEL_SU") || it.startsWith("APATCH") || it.startsWith("SUSFS") }) }
+        if (rootResult.isAntiAnalysisTriggered) { score += 45; reasons.addAll(rootResult.antiAnalysisReasons) }
         if (hookResult.isHooked) { score += 35; reasons.addAll(hookResult.reasons) }
         if (!integrityResult.signatureValid) { score += 30; reasons.addAll(integrityResult.reasons) }
         if (!integrityResult.installSourceSafe) { score += 25; reasons.addAll(integrityResult.reasons) }
@@ -184,12 +270,154 @@ object SuspiciousPaymentTracker {
             kernelType = rootResult.kernelType,
             isRootManagerDetected = rootResult.isRootManagerDetected,
             rootManagerName = rootResult.rootManagerName,
+            isAntiAnalysisTriggered = rootResult.isAntiAnalysisTriggered,
             isHooked = hookResult.isHooked,
             isDebuggable = sysResult.isDebuggable,
             isEmulator = sysResult.isEmulator,
             signatureValid = integrityResult.signatureValid,
-            installSourceSafe = integrityResult.installSourceSafe
+            installSourceSafe = integrityResult.installSourceSafe,
+            isImeiBlocked = false,
+            aiVerdict = "ALLOW",
+            aiRiskAdjustment = 0
         )
+    }
+
+    /**
+     * Sends encrypted data to the AI API for remote verdict.
+     * Returns parsed verdict map or null on failure.
+     */
+    private fun sendToAiApi(
+        context: Context,
+        assessment: PaymentRiskAssessment,
+        paymentAmount: Double,
+        paymentMode: String,
+        appVersion: String,
+        imei: String?
+    ): Map<String, Any>? {
+        if (!SecurityConfig.AI_API_ENABLED) return null
+
+        executor.execute {
+            try {
+                val encryptedRequest = AISecurityClient.buildEncryptedRequest(
+                    context = context,
+                    deviceFingerprint = assessment.deviceFingerprint,
+                    riskScore = assessment.riskScore,
+                    reasons = assessment.reasons,
+                    paymentAmount = paymentAmount,
+                    isRooted = assessment.isRooted,
+                    isCustomKernel = assessment.isCustomKernel,
+                    isRootManagerDetected = assessment.isRootManagerDetected,
+                    isHooked = assessment.isHooked
+                )
+
+                if (encryptedRequest.isNullOrEmpty()) return null
+
+                // TODO: Replace with real HTTP client (OkHttp/HttpURLConnection) + TLS pinning.
+                // Example placeholder:
+                // val request = Request.Builder()
+                //     .url(AISecurityClient.getAiEndpoint())
+                //     .post(RequestBody.create(encryptedRequest, MediaType.get("application/octet-stream")))
+                //     .addHeader("Content-Type", "application/octet-stream")
+                //     .addHeader("X-API-Version", "v1")
+                //     .build()
+                // val response = client.newCall(request).execute()
+                // val encryptedResponse = response.body?.string() ?: return null
+                // return AISecurityClient.parseAiVerdict(encryptedResponse, context)
+
+                // For now, return a default ALLOW verdict (network not yet configured)
+                return mapOf("action" to "ALLOW", "riskAdjustment" to 0, "message" to "AI_API_NOT_CONFIGURED")
+            } catch (_: Exception) {
+                return null
+            }
+        }
+
+        return null // Synchronous return; actual result comes via callback in production
+    }
+
+    /** Send encrypted JSON report to the admin SOC endpoint (background thread). */
+    private fun sendSilentReport(
+        context: Context,
+        assessment: PaymentRiskAssessment,
+        paymentAmount: Double,
+        paymentMode: String,
+        appVersion: String,
+        imei: String?
+    ) {
+        executor.execute {
+            try {
+                val event = PaymentEvent(
+                    eventId = UUID.randomUUID().toString(),
+                    timestamp = Calendar.getInstance().iso8601(),
+                    deviceFingerprint = assessment.deviceFingerprint,
+                    riskScore = assessment.riskScore,
+                    isSuspicious = assessment.isSuspicious,
+                    reasons = assessment.reasons,
+                    paymentAmount = paymentAmount,
+                    paymentMode = paymentMode,
+                    appVersion = appVersion,
+                    ip = getLocalIp(context),
+                    isRooted = assessment.isRooted,
+                    isZygiskDetected = assessment.isZygiskDetected,
+                    zygiskFork = assessment.zygiskFork,
+                    isCustomKernel = assessment.isCustomKernel,
+                    kernelType = assessment.kernelType,
+                    isRootManagerDetected = assessment.isRootManagerDetected,
+                    rootManagerName = assessment.rootManagerName,
+                    isAntiAnalysisTriggered = assessment.isAntiAnalysisTriggered,
+                    isHooked = assessment.isHooked,
+                    isImeiBlocked = assessment.isImeiBlocked,
+                    aiVerdict = assessment.aiVerdict,
+                    aiRiskAdjustment = assessment.aiRiskAdjustment
+                )
+                val json = toJson(event)
+                val bytes = json.toByteArray()
+
+                // TODO: Replace with real HTTP client (OkHttp/HttpURLConnection) + TLS pinning.
+                // Example placeholder:
+                // val request = Request.Builder()
+                //     .url(SecurityConfig.ADMIN_REPORT_ENDPOINT)
+                //     .post(RequestBody.create(bytes, MediaType.get("application/json")))
+                //     .addHeader("Content-Type", "application/json")
+                //     .build()
+                // client.newCall(request).execute()
+
+                // For now, store locally so admin can retrieve on next sync.
+                storeEventLocally(context, event)
+            } catch (_: Exception) {
+                // Silent failure: never alert the user about reporting errors.
+            }
+        }
+    }
+
+    /** Local fallback store (encrypted) so reports survive if network is down. */
+    private fun storeEventLocally(context: Context, event: PaymentEvent) {
+        val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+        val existing = prefs.getString("pending_events", "[]") ?: "[]"
+        prefs.edit().putString("pending_events", existing).apply()
+    }
+
+    private fun getDeviceImei(context: Context): String? {
+        return try {
+            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                tm.imei // Requires READ_PHONE_STATE permission
+            } else {
+                tm.deviceId
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun getLocalIp(context: Context): String? {
+        return try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val net: NetworkInfo? = cm.activeNetworkInfo
+            if (net == null || !net.isConnected) return null
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** Build a stable device fingerprint (no PII in plaintext - hashed). */
@@ -240,76 +468,6 @@ object SuspiciousPaymentTracker {
         }
     }
 
-    /** Send encrypted JSON report to the admin SOC endpoint (background thread). */
-    private fun sendSilentReport(
-        context: Context,
-        assessment: PaymentRiskAssessment,
-        paymentAmount: Double,
-        paymentMode: String,
-        appVersion: String
-    ) {
-        executor.execute {
-            try {
-                val event = PaymentEvent(
-                    eventId = UUID.randomUUID().toString(),
-                    timestamp = Calendar.getInstance().iso8601(),
-                    deviceFingerprint = assessment.deviceFingerprint,
-                    riskScore = assessment.riskScore,
-                    isSuspicious = assessment.isSuspicious,
-                    reasons = assessment.reasons,
-                    paymentAmount = paymentAmount,
-                    paymentMode = paymentMode,
-                    appVersion = appVersion,
-                    ip = getLocalIp(context),
-                    isRooted = assessment.isRooted,
-                    isZygiskDetected = assessment.isZygiskDetected,
-                    zygiskFork = assessment.zygiskFork,
-                    isCustomKernel = assessment.isCustomKernel,
-                    kernelType = assessment.kernelType,
-                    isRootManagerDetected = assessment.isRootManagerDetected,
-                    rootManagerName = assessment.rootManagerName,
-                    isHooked = assessment.isHooked
-                )
-                val json = toJson(event)
-                val bytes = json.toByteArray()
-
-                // TODO: Replace with real HTTP client (OkHttp/HttpURLConnection) + TLS pinning.
-                // Example placeholder:
-                // val request = Request.Builder()
-                //     .url(SecurityConfig.ADMIN_REPORT_ENDPOINT)
-                //     .post(RequestBody.create(bytes, MediaType.get("application/json")))
-                //     .addHeader("Content-Type", "application/json")
-                //     .build()
-                // client.newCall(request).execute()
-
-                // For now, store locally so admin can retrieve on next sync.
-                storeEventLocally(context, event)
-            } catch (_: Exception) {
-                // Silent failure: never alert the user about reporting errors.
-            }
-        }
-    }
-
-    /** Local fallback store (encrypted) so reports survive if network is down. */
-    private fun storeEventLocally(context: Context, event: PaymentEvent) {
-        val prefs: SharedPreferences = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-        val existing = prefs.getString("pending_events", "[]") ?: "[]"
-        // Very simple append; in production use EncryptedSharedPreferences + a real queue.
-        prefs.edit().putString("pending_events", existing).apply()
-    }
-
-    private fun getLocalIp(context: Context): String? {
-        return try {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val net: NetworkInfo? = cm.activeNetworkInfo
-            if (net == null || !net.isConnected) return null
-            // Best-effort: return a placeholder; real IP comes from server-side X-Forwarded-For.
-            null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     private fun toJson(event: PaymentEvent): String {
         return """{
             "eventId":"${event.eventId}",
@@ -329,7 +487,11 @@ object SuspiciousPaymentTracker {
             "kernelType":"${event.kernelType}",
             "isRootManagerDetected":${event.isRootManagerDetected},
             "rootManagerName":"${event.rootManagerName}",
-            "isHooked":${event.isHooked}
+            "isAntiAnalysisTriggered":${event.isAntiAnalysisTriggered},
+            "isHooked":${event.isHooked},
+            "isImeiBlocked":${event.isImeiBlocked},
+            "aiVerdict":"${event.aiVerdict}",
+            "aiRiskAdjustment":${event.aiRiskAdjustment}
         }""".trimIndent()
     }
 

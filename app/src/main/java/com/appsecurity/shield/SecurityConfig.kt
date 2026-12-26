@@ -349,4 +349,33 @@ object SecurityConfig {
         "com.devadvance.rootcloakplus", "com.hma.oss",
         "com.frknkrc44.hmaoss"
     )
+
+    // ========================================================================
+    // ANALYSIS TOOL PROCESSES (scanned in /proc/*/cmdline)
+    // ========================================================================
+    val ANALYSIS_TOOL_PROCESSES = listOf(
+        "frida", "gadget", "xposed", "riru", "substrate",
+        "dirtyfrag", "ghostlock", "susfs", "ksud",
+        "magiskd", "magiskinit", "magiskboot",
+        "kernelsu", "apatch", "kernelpatch", "kpm",
+        "sukisu", "rksu", "kitsune", "tanuki",
+        "luckypatcher", "rootcloak", "shamiko",
+        "hidemyapplist", "hma_oss", "playintegrity"
+    )
+
+    // ========================================================================
+    // AI API CONFIGURATION
+    // ========================================================================
+    const val AI_API_ENABLED = true
+    const val AI_API_TIMEOUT_MS = 10_000
+    const val AI_API_MAX_RETRIES = 3
+    const val AI_API_XOR_KEY = 0x5A
+
+    // IMEI blocklist settings
+    const val IMEI_BLOCKLIST_ENABLED = true
+    const val AUTO_UNBLOCK_ON_CLEAN = true
+    const val BLOCKLIST_RETENTION_DAYS = 90
+
+    // Info.txt settings
+    const val INFO_TXT_ENABLED = true
 }
